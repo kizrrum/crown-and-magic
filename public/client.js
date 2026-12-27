@@ -1,0 +1,3199 @@
+// Клиент: подключение к Socket.IO, отправка join_room / action / battle_action,
+// рендер карты, поля боя и панели статуса, лог событий.
+// Клиент не хранит игровую логику и не мутирует state: только читает данные, пришедшие с сервера.
+// Анимации (шаг 10) строятся по diff предыдущего и нового состояния; animation_complete
+// отправляется по завершении анимации, а не по фиксированному таймеру.
+
+import {
+  renderMap,
+  VIEW_WIDTH,
+  VIEW_HEIGHT,
+  MAP_TILE_SIZE,
+  clampCamera,
+  cameraForHero,
+} from './render_map.js';
+import { renderBattle } from './render_battle.js';
+import {
+  renderHeroPortrait,
+  renderMinimap,
+  MINIMAP_WIDTH,
+  MINIMAP_HEIGHT,
+  PORTRAIT_SIZE,
+} from './render_minimap.js';
+import { renderUnitIcon } from './unit_art.js';
+import { paletteForPlayer, playerColorMap } from './player_colors.js';
+import {
+  COLOR_LABELS,
+  normalizeRoomCode,
+  isValidRoomCode,
+  roomCodeFromBytes,
+  inviteUrl,
+  paletteView,
+  roomRejectedMessage,
+  stripRoomFromLocation,
+} from './lobby_view.js';
+import { getHeroView, availableMovePoints } from './hero_view.js';
+// H2: панель выбора награды открытого сундука (золото или уровень героя)
+import { getRewardView } from './reward_view.js';
+import { activePlayerId, turnBadgeView } from './turn_view.js';
+import { HERO_MAX_HP_HINT, HERO_MAX_MANA_HINT, valueBar } from './hp_view.js';
+import {
+  readDevicePixelRatio,
+  syncCanvasBuffer,
+  logicalSizeOf,
+  canvasScaleOf,
+} from './canvas_scale.js';
+import {
+  FOG_STATE,
+  fogStorageKey,
+  computeVisible,
+  mergeExplored,
+  fogViewFor,
+  cellFog,
+  serializeExplored,
+  loadFogMemory,
+  saveFogMemory,
+  clearFogMemory,
+} from './fog.js';
+import { createBurst, evaluateBurst, shakeOffset, hashString } from './fx.js';
+import { unlockAudio, playSfx, isSfxEnabled, setSfxEnabled, getSfxLog, clearSfxLog } from './audio.js';
+import {
+  BATTLE_CELL_SIZE,
+  DEFAULT_UNIT_RANGE,
+  BATTLE_MOVE_ANIM_MS,
+  planBattleTransition,
+  battleTransitionDurationMs,
+  effectiveAttackRange,
+  manhattan,
+} from './battle_plan.js';
+// Ступень J1: человеческие сообщения (отказы, фразы действий журнала, подсказки кнопок)
+import {
+  rejectMessage,
+  actionPhrase,
+  actionsPhrase,
+  TOAST_DURATION_MS,
+  RECRUIT_COSTS,
+  BUTTON_LABELS,
+  adventureBlockHint,
+  recruitBlockHint,
+  barracksBlockHint,
+} from './messages_ru.js';
+// Ступень J2: чистая логика окна «Правила» (открытие/закрытие без DOM)
+import {
+  RULES_EVENTS,
+  rulesModalNext,
+  isRulesBackdropClick,
+  isRulesEscape,
+} from './rules_modal.js';
+
+const params = new URLSearchParams(window.location.search);
+// Ступень G4: без ?room=... показываем стартовое лобби; с ?room=... — автоподключение как раньше.
+let roomId = normalizeRoomCode(params.get('room')) || '';
+
+const TILE_SIZE = MAP_TILE_SIZE; // H3: тайл карты 32 px; окно 16×12 (512×384), мир 24×18 (768×576)
+const MAP_MOVE_RANGE = 5;    // шаг G1.3: потолок одного перехода, синхронно с MOVE_RANGE в server/engine.js
+// Клетка боя и длительности боевых анимаций — в battle_plan.js (ступень E: их проверяют тесты).
+
+// Длительности анимаций (мс). Все они + запас < 3000 мс (таймаут animationLock на сервере).
+const MOVE_ANIM_MS_PER_TILE = 250; // проезд героя по карте: 250 мс на тайл
+const MOVE_ANIM_MAX_MS = 2000;    // предохранитель: не длиннее 2 с (5 тайлов = 1250 мс)
+const ATTACK_LUNGE_FORWARD_MS = 50;
+const ATTACK_LUNGE_BACK_MS = 100;
+const ATTACK_LUNGE_PX = 14;       // максимальный выпад в пикселях
+const QUICK_ANIM_MS = 150;        // end_turn / build_barracks / recruit_pikeman / wait без изменений
+const FALLBACK_ANIM_MS = 200;     // фолбэк, если diff не распознан
+const ANIMATION_HARD_LIMIT_MS = 2800; // страховка клиента: раньше серверного таймаута 3000 мс
+const QUICK_ACTIONS = new Set([
+  'end_turn',
+  'build_barracks',
+  'recruit_pikeman',
+  'recruit_archer',
+  // H1: найм кавалерии и мага
+  'recruit_cavalry',
+  'recruit_mage',
+  // H2: выбор награды сундука (золото или уровень героя)
+  'choose_chest_reward',
+]);
+
+// H1: действие найма → тип юнита (анимация «+1» над героем после найма).
+const RECRUIT_ACTIONS = {
+  recruit_pikeman: 'pikeman',
+  recruit_archer: 'archer',
+  recruit_cavalry: 'cavalry',
+  recruit_mage: 'mage',
+};
+// Ступень D/E5: заклинания героя — только UI-подсказки (название, стоимость, тип цели).
+// Сами правила (SPELLS, стоимость, потолок лечения) живут на сервере в server/battle.js.
+const SPELL_UI = {
+  fireball: { name: 'Огненный шар', cost: 3, target: 'enemy' },
+  heal: { name: 'Лечение', cost: 2, target: 'ally' },
+};
+const DEFAULT_UNIT_MOVE_RANGE = 3;  // фолбэк для боёв из старых снапшотов
+const UNIT_INITIATIVE_FALLBACK = { pikeman: 6, archer: 8, goblin: 4, cavalry: 9, mage: 7 }; // порядок хода старых боёв
+
+const logEl = document.getElementById('log');
+const roomLabel = document.getElementById('room-label');
+const youEl = document.getElementById('you');
+const turnEl = document.getElementById('turn');
+const goldEl = document.getElementById('gold');
+const heroEl = document.getElementById('hero');
+const minesEl = document.getElementById('mines');
+const barracksEl = document.getElementById('barracks');
+const seqEl = document.getElementById('seq');
+const turnBadgeEl = document.getElementById('turn-badge');
+const endTurnBtn = document.getElementById('end-turn');
+const buildBarracksBtn = document.getElementById('build-barracks');
+const recruitPikemanBtn = document.getElementById('recruit-pikeman');
+const recruitArcherBtn = document.getElementById('recruit-archer');
+const recruitCavalryBtn = document.getElementById('recruit-cavalry'); // H1
+const recruitMageBtn = document.getElementById('recruit-mage');       // H1
+const waitBtn = document.getElementById('wait-btn');
+const mapPanel = document.getElementById('map-panel');
+// H2: панель выбора награды открытого сундука
+const rewardPanelEl = document.getElementById('reward-panel');
+const rewardTextEl = document.getElementById('reward-text');
+const rewardGoldBtn = document.getElementById('reward-gold');
+const rewardLevelBtn = document.getElementById('reward-level');
+const battlePanel = document.getElementById('battle-panel');
+const mapCanvas = document.getElementById('map-canvas');
+const battleCanvas = document.getElementById('battle-canvas');
+const gameOverEl = document.getElementById('game-over');
+const soundToggleBtn = document.getElementById('sound-toggle');
+const battleBannerEl = document.getElementById('battle-banner');
+const spellBtn = document.getElementById('spell-btn');
+const healBtn = document.getElementById('heal-btn');
+const defendBtn = document.getElementById('defend-btn');
+const battleOrderEl = document.getElementById('battle-order');
+const manaEl = document.getElementById('mana');
+const battleManaEl = document.getElementById('battle-mana');
+
+// Ступень F, шаг F1: панель героя, портрет и миникарта (только отображение state)
+const heroPanelEl = document.getElementById('hero-panel');
+const heroPortraitEl = document.getElementById('hero-portrait');
+const heroOwnerEl = document.getElementById('hero-owner');
+const heroGoldEl = document.getElementById('hero-gold');
+const heroMinesEl = document.getElementById('hero-mines');
+const heroIncomeEl = document.getElementById('hero-income');
+const heroMovePointsEl = document.getElementById('hero-move-points');
+// H2: уровень героя и бонус к атаке/защите его юнитов в бою
+const heroLevelEl = document.getElementById('hero-level');
+const heroBonusEl = document.getElementById('hero-level-bonus');
+const heroArmyEl = document.getElementById('hero-army');
+const heroArmyTotalEl = document.getElementById('hero-army-total');
+const minimapCanvas = document.getElementById('minimap-canvas');
+
+// Ступень G3: полоски HP/маны героя и маны в бою
+const heroHpBarEl = document.getElementById('hero-hp-bar');
+const heroHpFillEl = document.getElementById('hero-hp-fill');
+const heroHpTextEl = document.getElementById('hero-hp-text');
+const heroManaBarEl = document.getElementById('hero-mana-bar');
+const heroManaFillEl = document.getElementById('hero-mana-fill');
+const heroManaTextEl = document.getElementById('hero-mana-text');
+const battleManaBarEl = document.getElementById('battle-mana-bar');
+const battleManaFillEl = document.getElementById('battle-mana-fill');
+
+// Ступень G4: элементы стартового лобби и экрана победы («Новая игра»).
+const lobbyEl = document.getElementById('lobby');
+const lobbyFormEl = document.getElementById('lobby-form');
+const lobbyWaitingEl = document.getElementById('lobby-waiting');
+const lobbyCodeInput = document.getElementById('lobby-room-code');
+const lobbyCreateBtn = document.getElementById('lobby-create');
+const lobbyJoinBtn = document.getElementById('lobby-join');
+// Ступень I3: кнопка «Играть против ИИ» (комната с ботом p2)
+const lobbyVsAiBtn = document.getElementById('lobby-vs-ai');
+// Ступень J1: тост с человеческим текстом ошибки (исчезает через 2.5 с)
+const toastEl = document.getElementById('toast');
+// Ступень J2: кнопка «Правила» в шапке и модальное окно #rules-modal
+const rulesBtn = document.getElementById('rules-btn');
+const rulesModalEl = document.getElementById('rules-modal');
+const rulesCloseBtn = document.getElementById('rules-close');
+const lobbyCodeLabelEl = document.getElementById('lobby-room-code-label');
+const lobbyInviteLinkEl = document.getElementById('lobby-invite-link');
+const lobbyCopyBtn = document.getElementById('lobby-copy-invite');
+const lobbyPaletteEl = document.getElementById('lobby-palette');
+const lobbyHintEl = document.getElementById('lobby-hint');
+const gameOverTextEl = document.getElementById('game-over-text');
+const restartBtn = document.getElementById('restart-btn');
+
+function updateRoomLabel() {
+  if (!roomLabel) return;
+  roomLabel.textContent = roomId ? `комната: ${roomId}` : 'комната: —';
+}
+updateRoomLabel();
+
+// Ступень J1: видимые подписи кнопок — из словаря messages_ru.js. Часть текстов в index.html
+// исторически английская (их закрепляет старый test/new_units.test.js), поэтому русские
+// подписи выставляются при загрузке страницы.
+function applyRussianLabels() {
+  for (const [id, text] of Object.entries(BUTTON_LABELS)) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = text;
+  }
+}
+applyRussianLabels();
+
+// Ступень A: идентификатор сессии клиента для переподключения.
+// Храним в sessionStorage: он переживает F5/рефреш и обрыв сети в той же вкладке,
+// но у каждой вкладки свой — поэтому два окна одного браузера остаются двумя
+// игроками (localStorage общий на origin, и второе окно «украло» бы слот p1).
+// Ступень G4: ключ сессии зависит от комнаты — в лобби комната выбирается позже,
+// поэтому сессия читается/создаётся функцией loadOrCreateSessionId(room).
+const SESSION_STORAGE_KEY_PREFIX = 'tbs:session:';
+
+function sessionStorageKey(room) {
+  return `${SESSION_STORAGE_KEY_PREFIX}${room}`;
+}
+
+function loadOrCreateSessionId(room) {
+  const target = typeof room === 'string' && room !== '' ? room : roomId;
+  const fallback = `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  if (!target) return fallback;
+  try {
+    const key = sessionStorageKey(target);
+    const existing = window.sessionStorage.getItem(key);
+    if (existing) return existing;
+    const generated =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : fallback;
+    window.sessionStorage.setItem(key, generated);
+    return generated;
+  } catch (err) {
+    // sessionStorage недоступен — сессия только на время жизни страницы.
+    return fallback;
+  }
+}
+
+const sessionId = loadOrCreateSessionId();
+let activeSessionId = sessionId;
+
+// Последние данные с сервера (только для чтения при рендере).
+let myPlayerId = null;
+let state = null;
+let lastBattle = null;
+let gameOver = false;
+let lastActionId = null;   // actionId последнего state_update / battle_update
+let spellMode = null;      // ступень D/E5: выбранное заклинание ('fireball' | 'heal') или null
+let prevState = null;      // снимок предыдущего состояния — только для diff анимаций
+let isAnimating = false;   // пока true, клики по canvas и кнопки игнорируются
+let activeAnimation = null;
+let animationSeq = 0;
+
+// Ступень C: hover, decor-эффекты, баннеры, доступность
+let hoverFx = null;            // { x, y, attack? } — клетка под курсором (UI-хинт)
+let decorFx = null;            // fx-объект decor-слоя (после ack, не блокирует управление)
+let decorRafId = null;
+let decorToken = 0;
+let bannerTimer = null;
+let badgePulse = false;        // кратковременный пульс плашки хода при смене игрока
+const lastUiValues = { gold: null, mines: null, turn: null, mana: null };
+let lastHeroViewKey = null;     // ступень F, F1: кэш DOM панели героя (не перестраивать на каждом кадре rAF)
+let lastHeroPortraitId = undefined; // ступень F/G1.2: ключ playerId:color уже нарисованного портрета
+let lastOrderKey = null;        // ступень F, F2: кэш DOM очереди хода (иконки + подписи чипов)
+// Ступень F, F3: клиентский туман войны. Память разведанных клеток живёт в sessionStorage
+// (ключ tbs:fog:<roomId>:<playerId>), снимок для рендера — fogView (fogViewFor).
+let fogExplored = null;          // Uint8Array(width*height): разведанные клетки (память)
+let fogView = null;              // { width, height, cells, allVisible } | null
+let fogMemoryKey = null;         // ключ памяти, для которого загружен fogExplored
+let fogSaved = '';               // последняя сохранённая строка памяти (без лишних записей)
+// Ступень F, F2: ambient idle-цикл боя (лёгкое «дыхание» юнитов через rAF).
+// Не связан с animationLock: не поднимает isAnimating, не шлёт события на сервер.
+let idleRafId = null;
+let idleFrames = 0;
+// H3: камера окна карты (мировые px, левый верхний угол окна 16×12 тайлов).
+// cameraFree — свободный обзор после перетаскивания карты/клика по миникарте;
+// сбрасывается при следующем state_update/game_start/state_sync.
+let camera = { x: 0, y: 0 };
+let cameraFree = false;
+let mapDrag = null;
+let suppressMapClick = false;
+const MAP_DRAG_THRESHOLD = 6; // px в логических координатах: меньше — это клик, а не перетаскивание
+let reducedMotion =
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+if (typeof window.matchMedia === 'function') {
+  const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const onMotionPrefChange = (e) => {
+    reducedMotion = e.matches;
+    // Перерисовать статичный кадр и запустить/остановить idle-цикл под новую настройку.
+    if (state) renderAll();
+    else syncIdleLoop();
+  };
+  if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onMotionPrefChange);
+  else if (typeof mq.addListener === 'function') mq.addListener(onMotionPrefChange);
+}
+
+// requestAnimationFrame с фолбэком на setTimeout (например, в тестовом окружении).
+const hasRaf = typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function';
+const hasCancelRaf = typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function';
+
+function now() {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+}
+
+function requestFrame(callback) {
+  if (hasRaf) return window.requestAnimationFrame(callback);
+  return setTimeout(() => callback(now()), 16);
+}
+
+function cancelFrame(id) {
+  if (hasRaf && hasCancelRaf) {
+    window.cancelAnimationFrame(id);
+  } else {
+    clearTimeout(id);
+  }
+}
+
+// Снимок состояния для diff. Исходный state не мутируется.
+function cloneSnapshot(value) {
+  if (value === null || value === undefined) return value;
+  if (typeof structuredClone === 'function') return structuredClone(value);
+  return JSON.parse(JSON.stringify(value));
+}
+
+const socket = io();
+
+// Ступень J1: kind === 'reject' — красная строка отказа, 'event' — событие партии.
+function log(message, payload, kind) {
+  const line = payload === undefined ? message : `${message} ${JSON.stringify(payload)}`;
+  console.log(line);
+  if (logEl) {
+    const row = document.createElement('div');
+    row.textContent = line;
+    if (typeof message === 'string') {
+      if (kind === 'reject' || message.indexOf('ОТКАЗ') === 0) row.className = 'log-row--reject';
+      else if (
+        kind === 'event' ||
+        message === 'state_update' ||
+        message === 'battle_update' ||
+        message === 'state_sync' ||
+        message === 'game_start'
+      ) {
+        row.className = 'log-row--event';
+      }
+    }
+    logEl.appendChild(row);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+}
+
+// Ступень J1: тост в верхней части экрана с понятной причиной (исчезает через 2.5 с).
+let toastTimer = null;
+function showToast(text) {
+  if (!toastEl || !text) return;
+  toastEl.textContent = text;
+  toastEl.hidden = false;
+  toastEl.classList.add('toast--visible');
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toastTimer = null;
+    toastEl.classList.remove('toast--visible');
+    toastEl.hidden = true;
+  }, TOAST_DURATION_MS);
+}
+
+// Ступень J1: как называть игрока в журнале («p1», «p2 (ИИ)»).
+function turnName(playerId) {
+  if (!playerId) return '—';
+  return vsAiMode && playerId === 'p2' ? 'p2 (ИИ)' : playerId;
+}
+
+// ---------------------------------------------------------------------------
+// Анимации: движок завершения и отправки animation_complete
+// ---------------------------------------------------------------------------
+
+// Отменить текущую анимацию без отправки animation_complete (например, при game_start/game_over).
+function cancelActiveAnimation() {
+  const anim = activeAnimation;
+  activeAnimation = null;
+  isAnimating = false;
+  spellMode = null;
+  // Ступень C: гасим decor-эффекты и hover (после отмены/смены состояния они не актуальны)
+  stopDecorFx();
+  clearHover();
+  stopIdleLoop();
+  if (!anim) return;
+  anim.done = true;
+  if (anim.rafId !== null) {
+    cancelFrame(anim.rafId);
+    anim.rafId = null;
+  }
+  if (anim.timerId !== null) {
+    clearTimeout(anim.timerId);
+    anim.timerId = null;
+  }
+}
+
+// Начать новую анимацию (предыдущая, если была, отменяется).
+function beginAnimation() {
+  cancelActiveAnimation();
+  isAnimating = true;
+  const anim = {
+    token: ++animationSeq,
+    done: false,
+    rafId: null,
+    timerId: null,
+  };
+  activeAnimation = anim;
+  return anim;
+}
+
+// Завершение анимации: финальный кадр без fx, кнопки снова активны, затем animation_complete.
+function finishAnimation(anim, actionId) {
+  if (!anim || anim.done) return;
+  anim.done = true;
+  if (anim.rafId !== null) {
+    cancelFrame(anim.rafId);
+    anim.rafId = null;
+  }
+  if (anim.timerId !== null) {
+    clearTimeout(anim.timerId);
+    anim.timerId = null;
+  }
+  if (activeAnimation === anim) activeAnimation = null;
+  isAnimating = false;
+
+  renderAll();
+  socket.emit('animation_complete', { roomId, actionId });
+
+  // Ступень C: отложенные (decor) эффекты запускаются после ack — они не влияют
+  // на animationLock и не блокируют управление.
+  if (typeof anim.onFinish === 'function') {
+    const onFinish = anim.onFinish;
+    anim.onFinish = null;
+    try {
+      onFinish();
+    } catch (err) {
+      console.error('onFinish failed', err);
+    }
+  }
+}
+
+// Быстрое завершение без кадров: end_turn / build / recruit / wait / фолбэк.
+function runTimedAnimation(anim, durationMs, actionId) {
+  anim.timerId = setTimeout(() => finishAnimation(anim, actionId), durationMs);
+}
+
+// Покадровая анимация: drawFrame(elapsedMs, progress 0..1).
+// rAF + страховочный таймер: даже если кадры «зависли», ack уйдёт не позже 2800 мс.
+function runFrameAnimation(anim, durationMs, drawFrame, actionId) {
+  const duration = Math.max(1, durationMs);
+  const startedAt = now();
+
+  const tick = () => {
+    if (anim.done) return;
+    const elapsed = now() - startedAt;
+    const progress = Math.min(1, elapsed / duration);
+    drawFrame(elapsed, progress);
+
+    if (progress >= 1) {
+      anim.rafId = null;
+      finishAnimation(anim, actionId);
+      return;
+    }
+    anim.rafId = requestFrame(tick);
+  };
+
+  const safetyMs = Math.min(duration + 250, ANIMATION_HARD_LIMIT_MS);
+  anim.timerId = setTimeout(() => {
+    if (anim.done) return;
+    finishAnimation(anim, actionId);
+  }, safetyMs);
+
+  tick();
+}
+
+function easeOutCubic(t) {
+  const u = 1 - Math.min(1, Math.max(0, t));
+  return 1 - u * u * u;
+}
+
+function easeOutQuad(t) {
+  const u = 1 - Math.min(1, Math.max(0, t));
+  return 1 - u * u;
+}
+
+// manhattan() переехал в battle_plan.js (ступень E: чистый модуль для тестов).
+
+// ---------------------------------------------------------------------------
+// Карта: путь героя по тайлам (BFS, лес и чужой герой непроходимы)
+// ---------------------------------------------------------------------------
+
+function buildHeroPath(map, from, to, blocked) {
+  const directFallback = () => ({
+    points: [{ x: from.x, y: from.y }, { x: to.x, y: to.y }],
+    edges: Math.max(1, manhattan(from, to)),
+  });
+
+  if (from.x === to.x && from.y === to.y) {
+    return { points: [{ x: from.x, y: from.y }], edges: 0 };
+  }
+  if (!map || !Array.isArray(map.tiles) || !map.width || !map.height) return directFallback();
+
+  const goalKey = `${to.x},${to.y}`;
+  const walkable = (x, y) => {
+    if (x < 0 || y < 0 || x >= map.width || y >= map.height) return false;
+    const key = `${x},${y}`;
+    if (blocked && blocked.has(key) && key !== goalKey) return false;
+    const tile = map.tiles[y * map.width + x];
+    return Boolean(tile) && tile.terrain !== 'forest';
+  };
+  if (!walkable(to.x, to.y)) return directFallback();
+
+  const startKey = `${from.x},${from.y}`;
+  const prev = new Map();
+  const seen = new Set([startKey]);
+  const queue = [{ x: from.x, y: from.y }];
+  const dirs = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+  let head = 0;
+  let found = false;
+
+  while (head < queue.length) {
+    const cur = queue[head++];
+    if (cur.x === to.x && cur.y === to.y) {
+      found = true;
+      break;
+    }
+    for (const [dx, dy] of dirs) {
+      const nx = cur.x + dx;
+      const ny = cur.y + dy;
+      const key = `${nx},${ny}`;
+      if (seen.has(key) || !walkable(nx, ny)) continue;
+      seen.add(key);
+      prev.set(key, cur);
+      queue.push({ x: nx, y: ny });
+    }
+  }
+  if (!found) return directFallback();
+
+  const reversed = [];
+  let cur = { x: to.x, y: to.y };
+  while (!(cur.x === from.x && cur.y === from.y)) {
+    reversed.push(cur);
+    cur = prev.get(`${cur.x},${cur.y}`);
+    if (!cur) return directFallback();
+  }
+  reversed.reverse();
+  const points = [{ x: from.x, y: from.y }, ...reversed];
+  return { points, edges: points.length - 1 };
+}
+
+// Точка на ломаной пути для прогресса t (0..1) по длине пути.
+function pointAlongPath(points, t) {
+  if (!points || points.length === 0) return { x: 0, y: 0 };
+  if (points.length === 1) return { x: points[0].x, y: points[0].y };
+
+  const lengths = [];
+  let total = 0;
+  for (let i = 0; i < points.length - 1; i++) {
+    const len = Math.hypot(points[i + 1].x - points[i].x, points[i + 1].y - points[i].y);
+    lengths.push(len);
+    total += len;
+  }
+  if (total <= 0) return { x: points[points.length - 1].x, y: points[points.length - 1].y };
+
+  const clamped = Math.min(1, Math.max(0, t));
+  let remaining = clamped * total;
+  for (let i = 0; i < lengths.length; i++) {
+    const len = lengths[i];
+    if (remaining <= len || i === lengths.length - 1) {
+      const local = len > 0 ? Math.min(1, remaining / len) : 1;
+      const a = points[i];
+      const b = points[i + 1];
+      return { x: a.x + (b.x - a.x) * local, y: a.y + (b.y - a.y) * local };
+    }
+    remaining -= len;
+  }
+  const last = points[points.length - 1];
+  return { x: last.x, y: last.y };
+}
+
+// Кто из героев сдвинулся между prevState и state (только фаза с видимой картой).
+function collectHeroMoves(oldState, newState) {
+  const moves = [];
+  if (!oldState || !newState || !Array.isArray(newState.players)) return moves;
+  if (newState.phase === 'battle') return moves; // карта скрыта, старт боя не анимируем
+
+  for (const player of newState.players) {
+    const oldPlayer = Array.isArray(oldState.players)
+      ? oldState.players.find((p) => p.id === player.id)
+      : null;
+    if (!oldPlayer || !oldPlayer.hero || !player.hero) continue;
+    const from = oldPlayer.hero.pos;
+    const to = player.hero.pos;
+    if (!from || !to || (from.x === to.x && from.y === to.y)) continue;
+
+    const blocked = new Set();
+    const other = newState.players.find((p) => p.id !== player.id);
+    if (other && other.hero && other.hero.pos) {
+      blocked.add(`${other.hero.pos.x},${other.hero.pos.y}`);
+    }
+    const path = buildHeroPath(newState.map, from, to, blocked);
+    moves.push({
+      playerId: player.id,
+      from: { x: from.x, y: from.y },
+      to: { x: to.x, y: to.y },
+      points: path.points,
+      edges: path.edges,
+    });
+  }
+  return moves;
+}
+
+// ---------------------------------------------------------------------------
+// Бой: diff предыдущего и нового BattleState — в battle_plan.js (ступень E)
+// (diffBattle, findAttacker, directionTo, planBattleTransition, длительности)
+// ---------------------------------------------------------------------------
+
+// Выпад: 0..1 за 50 мс вперёд, затем 1..0 за 100 мс назад, затем 0.
+function lungeAmount(elapsed) {
+  if (elapsed < ATTACK_LUNGE_FORWARD_MS) {
+    return elapsed / ATTACK_LUNGE_FORWARD_MS;
+  }
+  if (elapsed < ATTACK_LUNGE_FORWARD_MS + ATTACK_LUNGE_BACK_MS) {
+    return 1 - (elapsed - ATTACK_LUNGE_FORWARD_MS) / ATTACK_LUNGE_BACK_MS;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
+// Запуск анимаций для state_update / battle_update
+// ---------------------------------------------------------------------------
+
+function animateStateUpdate(anim, oldState, payload) {
+  const moves = collectHeroMoves(oldState, state);
+  const lastType = payload.lastAction && payload.lastAction.type;
+
+  // Ступень C: звук старта боя (adventure -> battle)
+  const battleStarted = state.phase === 'battle' && (!oldState || oldState.phase !== 'battle');
+  if (battleStarted) playSfx('battle_start');
+
+  // Ступень C: победа в бою (battle -> adventure, finishBattle attacker_wins)
+  const battleWon = Boolean(oldState && oldState.phase === 'battle' && state.phase === 'adventure');
+  if (battleWon) {
+    // Ступень D: победитель — атакующий из завершившегося боя (в нейтральном бою это игрок)
+    const winnerId = oldState && oldState.battle ? oldState.battle.attackerId : state.currentPlayerId;
+    if (winnerId === myPlayerId) {
+
+      playSfx('win');
+      showBanner('Победа!', 'win');
+    } else {
+      showBanner('Победа соперника', 'win');
+    }
+  }
+
+  // move_hero (или герой встаёт на тайл монстра после победы): плавный проезд по тайлам.
+  if (moves.length > 0) {
+    const durations = moves.map((m) => Math.min(MOVE_ANIM_MAX_MS, Math.max(1, m.edges) * MOVE_ANIM_MS_PER_TILE));
+    const duration = Math.max(1, ...durations);
+
+    // Пыль из-под ног — детерминированные частицы вдоль пути (по очагу на тайл)
+    let dust = [];
+    if (!reducedMotion) {
+      for (const move of moves) {
+        const pts = move.points || [];
+        for (let i = 1; i < pts.length; i++) {
+          const p = pts[i];
+          dust = dust.concat(
+            createBurst({
+              x: (p.x + 0.5) * TILE_SIZE,
+              y: (p.y + 0.72) * TILE_SIZE,
+              count: 4,
+              seed: hashString(`dust:${payload.actionId}:${move.playerId}:${i}`),
+              spread: 4,
+              speedMin: 0.008,
+              speedMax: 0.028,
+              angleMin: Math.PI * 1.1,
+              angleMax: Math.PI * 1.9,
+              gravity: 0.00004,
+              durMin: 220,
+              durMax: 420,
+              sizeMin: 1.5,
+              sizeMax: 3,
+              colors: ['rgba(214, 199, 160, 0.85)', 'rgba(190, 175, 140, 0.8)', 'rgba(160, 148, 118, 0.75)'],
+              delayMax: duration * 0.6,
+            })
+          );
+        }
+      }
+    }
+
+    // Шаги: по звуку на тайл (не более 6)
+    const maxSteps = Math.min(6, Math.max(1, ...moves.map((m) => m.edges)));
+    for (let i = 0; i < maxSteps; i++) playSfxDeferred('step', i * MOVE_ANIM_MS_PER_TILE);
+
+    // Захват шахты этим действием — искры флага и «coin» после прибытия (decor)
+    const capturedMine = findCapturedMine(oldState, state);
+    if (capturedMine) {
+      playSfxDeferred('coin', duration);
+      anim.onFinish = () => {
+        runDecorFx(760, (elapsed) => ({
+          particles: evaluateBurst(
+            createBurst({
+              x: (capturedMine.x + 0.5) * TILE_SIZE,
+              y: (capturedMine.y + 0.5) * TILE_SIZE,
+              count: 10,
+              seed: hashString(`mine:${payload.actionId}:${capturedMine.x}:${capturedMine.y}`),
+              spread: 6,
+              speedMin: 0.02,
+              speedMax: 0.06,
+              gravity: 0.00012,
+              durMin: 420,
+              durMax: 760,
+              sizeMin: 1.5,
+              sizeMax: 3.2,
+              colors: ['#ffd866', '#fff3b0', '#e0b343'],
+              shape: 'spark',
+            }),
+            elapsed
+          ),
+        }));
+      };
+    }
+
+    runFrameAnimation(anim, duration, (elapsed) => {
+      const heroPos = {};
+      for (let i = 0; i < moves.length; i++) {
+        const move = moves[i];
+        const progress = easeOutCubic(Math.min(1, elapsed / durations[i]));
+        heroPos[move.playerId] = pointAlongPath(move.points, progress);
+      }
+      const fx = { heroPos, disableHighlight: true };
+      if (dust.length > 0) fx.particles = evaluateBurst(dust, elapsed);
+      renderAll(fx);
+    }, payload.actionId);
+    return;
+  }
+
+  renderAll();
+
+  // end_turn / build_barracks / recruit_pikeman — без анимации, быстрый ack (+ звук/декор).
+  if (QUICK_ACTIONS.has(lastType)) {
+    scheduleQuickEffects(anim, oldState, payload);
+    runTimedAnimation(anim, QUICK_ANIM_MS, payload.actionId);
+    return;
+  }
+
+  // Фолбэк: diff не распознан (например, старт боя или move_hero на тот же тайл).
+  runTimedAnimation(anim, FALLBACK_ANIM_MS, payload.actionId);
+}
+
+// Общая анимация перехода боя: prevBattle → nextBattle по payload.actions.
+// options.finalBlow — финальный удар (ступень E): без баннера раунда, onDone после ack.
+function runBattleTransition(anim, prevBattle, nextBattle, payload, options = {}) {
+  const { finalBlow = false, onDone = null } = options;
+  if (finalBlow && typeof onDone === 'function') anim.onFinish = onDone;
+
+  // Фолбэк: нет предыдущего/нового боя (diff не вычислить) — 200 мс.
+  if (!prevBattle || !nextBattle) {
+    renderAll();
+    runTimedAnimation(anim, FALLBACK_ANIM_MS, payload.actionId);
+    return;
+  }
+
+  // Ступень D/E/E5: план анимации — кто и чем ударил (выпад/выстрел/заклинание),
+  // кто кого лечил (heal) и снаряды.
+  const plan = planBattleTransition(prevBattle, nextBattle, payload.actions);
+  const { diff, hitMeta, projectiles, hasHits, hasMoves, hasHeals, hasRangedFx } = plan;
+  const roundChanged = Boolean(prevBattle.round !== nextBattle.round);
+
+  // wait без изменений в BattleState (в т.ч. лечение на полный стек) — быстрый ack 150 мс.
+  if (!hasHits && !hasMoves && !hasHeals) {
+    renderAll();
+    if (roundChanged && !finalBlow) anim.onFinish = () => runRoundBanner(nextBattle.round);
+    runTimedAnimation(anim, QUICK_ANIM_MS, payload.actionId);
+    return;
+  }
+
+  // Ступень C/D/E5: звуки боя (выстрел/каст/удар/смерть/лечение/шаги)
+  if (hasHits) {
+    for (const hit of diff.hits) {
+      const meta = hitMeta.get(hit.targetId);
+      if (meta && meta.kind === 'spell') {
+        playSfx('spell');
+        playSfxDeferred('hit', 140);
+      } else if (meta && meta.kind === 'ranged') {
+        playSfx('shoot');
+        playSfxDeferred('hit', 110);
+      } else {
+        playSfx('hit');
+      }
+      if (hit.gone) playSfx('death');
+    }
+  } else if (hasMoves) {
+    for (let i = 0; i < diff.moves.length; i++) playSfx('step');
+  }
+  if (hasHeals) playSfx('heal');
+
+  // Ступень C: частицы — искры/облачко у цели, пыль от перемещения (детерминированно)
+  let sparkBursts = [];
+  let dust = [];
+  if (!reducedMotion) {
+    for (const hit of diff.hits) {
+      const hx = (hit.pos.x + 0.5) * BATTLE_CELL_SIZE;
+      const hy = (hit.pos.y + 0.5) * BATTLE_CELL_SIZE;
+      sparkBursts = sparkBursts.concat(
+        createBurst({
+          x: hx,
+          y: hy,
+          count: hit.gone ? 14 : 8,
+          seed: hashString(`spark:${payload.actionId}:${hit.targetId}`),
+          spread: 5,
+          speedMin: 0.03,
+          speedMax: hit.gone ? 0.11 : 0.08,
+          gravity: 0.0002,
+          durMin: 160,
+          durMax: 420,
+          sizeMin: 1.5,
+          sizeMax: 3.2,
+          colors: ['#ffd866', '#ff8a70', '#fff3b0'],
+          shape: 'spark',
+        })
+      );
+      if (hit.gone) {
+        sparkBursts = sparkBursts.concat(
+          createBurst({
+            x: hx,
+            y: hy,
+            count: 8,
+            seed: hashString(`puff:${payload.actionId}:${hit.targetId}`),
+            spread: 8,
+            speedMin: 0.004,
+            speedMax: 0.016,
+            gravity: -0.00001,
+            durMin: 360,
+            durMax: 620,
+            sizeMin: 3,
+            sizeMax: 6,
+            colors: ['rgba(190, 180, 160, 0.75)', 'rgba(150, 142, 126, 0.7)', 'rgba(120, 114, 100, 0.65)'],
+          })
+        );
+      }
+    }
+    // Ступень E5: лечение — зелёные искры, поднимающиеся вверх от своего стека
+    for (const heal of diff.heals) {
+      sparkBursts = sparkBursts.concat(
+        createBurst({
+          x: (heal.pos.x + 0.5) * BATTLE_CELL_SIZE,
+          y: (heal.pos.y + 0.5) * BATTLE_CELL_SIZE,
+          count: 10,
+          seed: hashString(`heal:${payload.actionId}:${heal.unitId}`),
+          spread: 6,
+          speedMin: 0.006,
+          speedMax: 0.022,
+          angleMin: Math.PI * 1.05,
+          angleMax: Math.PI * 1.95,
+          gravity: -0.00002,
+          durMin: 260,
+          durMax: 440,
+          sizeMin: 1.5,
+          sizeMax: 3.2,
+          colors: ['#8ef08a', '#d8ffd0', '#5fd97a'],
+          shape: 'spark',
+        })
+      );
+    }
+    for (const move of diff.moves) {
+      dust = dust.concat(
+        createBurst({
+          x: (move.from.x + 0.5) * BATTLE_CELL_SIZE,
+          y: (move.from.y + 0.72) * BATTLE_CELL_SIZE,
+          count: 4,
+          seed: hashString(`bdust:${payload.actionId}:${move.unitId}`),
+          spread: 6,
+          speedMin: 0.006,
+          speedMax: 0.02,
+          angleMin: Math.PI * 1.1,
+          angleMax: Math.PI * 1.9,
+          gravity: 0.00003,
+          durMin: 220,
+          durMax: 420,
+          sizeMin: 1.5,
+          sizeMax: 3,
+          colors: ['rgba(214, 199, 160, 0.8)', 'rgba(180, 168, 140, 0.75)'],
+        })
+      );
+    }
+  }
+
+  // Атака: выпад 50 + 100 мс и «-Δcount» 300 мс; выстрел/каст — дольше (летит снаряд);
+  // перемещение: 200 мс. Всё + запас < 3000 мс серверного таймаута; финальный удар ≤ 400 мс.
+  const duration = battleTransitionDurationMs(plan);
+
+  runFrameAnimation(anim, duration, (elapsed) => {
+    const fx = { hideHints: true };
+    const floatProgress = Math.min(1, elapsed / duration);
+
+    if (hasMoves) {
+      const progress = easeOutCubic(Math.min(1, elapsed / BATTLE_MOVE_ANIM_MS));
+      fx.unitPos = {};
+      for (const move of diff.moves) {
+        fx.unitPos[move.unitId] = {
+          x: move.from.x + (move.to.x - move.from.x) * progress,
+          y: move.from.y + (move.to.y - move.from.y) * progress,
+        };
+      }
+    }
+
+    const offsets = {};
+    const floaters = [];
+
+    if (hasHits) {
+      const rangedProgress = Math.min(1, elapsed / (duration * 0.55));
+
+      for (const hit of diff.hits) {
+        const meta = hitMeta.get(hit.targetId);
+        const isMelee = !meta || meta.kind === 'melee';
+        // Ступень G2: ответный удар играется второй половиной перехода — выпад и «-Δ»
+        // сдвинуты на duration / 2, чтобы не сливаться с ударом инициатора.
+        const isRetaliation = hit.retaliation === true;
+        const localElapsed = isRetaliation ? Math.max(0, elapsed - duration * 0.5) : elapsed;
+        const lunge = lungeAmount(localElapsed);
+        if (isMelee && hit.attackerId && hit.dir) {
+          offsets[hit.attackerId] = {
+            dx: hit.dir.x * ATTACK_LUNGE_PX * lunge,
+            dy: hit.dir.y * ATTACK_LUNGE_PX * lunge,
+          };
+        }
+        // Урон всплывает после попадания снаряда (первую половину анимации он летит)
+        const fp = isRetaliation
+          ? Math.min(1, Math.max(0, (elapsed - duration * 0.5) / (duration * 0.5)))
+          : isMelee
+            ? floatProgress
+            : Math.min(1, Math.max(0, (elapsed - duration * 0.4) / (duration * 0.6)));
+        floaters.push({
+          x: (hit.pos.x + 0.5) * BATTLE_CELL_SIZE,
+          y: (hit.pos.y + 0.5) * BATTLE_CELL_SIZE - 16 - 24 * easeOutQuad(fp),
+          text: `-${hit.delta}`,
+          alpha: fp < 0.55 ? 1 : Math.max(0, 1 - (fp - 0.55) / 0.45),
+          color: hit.gone ? '#ffd866' : undefined,
+          size: hit.gone ? 22 : 20,
+        });
+      }
+
+      if (projectiles.length > 0) {
+        fx.projectiles = projectiles.map((p) => ({
+          fromX: p.fromX,
+          fromY: p.fromY,
+          toX: p.toX,
+          toY: p.toY,
+          kind: p.kind,
+          progress: rangedProgress,
+        }));
+      }
+
+      // Ступень C: тряска поля при попадании
+      if (!reducedMotion) fx.viewOffset = shakeOffset(elapsed, 140, 5);
+    }
+
+    // Ступень E5: «+Δ» над вылеченным стеком (зелёным, без выпада и тряски)
+    for (const heal of diff.heals) {
+      const fp = floatProgress;
+      floaters.push({
+        x: (heal.pos.x + 0.5) * BATTLE_CELL_SIZE,
+        y: (heal.pos.y + 0.5) * BATTLE_CELL_SIZE - 16 - 24 * easeOutQuad(fp),
+        text: `+${heal.delta}`,
+        alpha: fp < 0.55 ? 1 : Math.max(0, 1 - (fp - 0.55) / 0.45),
+        color: '#8ef08a',
+        size: 20,
+      });
+    }
+
+    if (hasHits || hasHeals) {
+      fx.offsets = offsets;
+      fx.floaters = floaters;
+    }
+
+    const parts = [];
+    if (sparkBursts.length > 0) parts.push(...evaluateBurst(sparkBursts, elapsed));
+    if (dust.length > 0) parts.push(...evaluateBurst(dust, elapsed));
+    if (parts.length > 0) fx.particles = parts;
+
+    renderAll(fx);
+  }, payload.actionId);
+
+  // Ступень C: баннер раунда и звук — после ack (decor); в финальном ударе — onDone
+  if (roundChanged && !finalBlow) {
+    anim.onFinish = () => runRoundBanner(nextBattle.round);
+  }
+}
+
+// battle_update: анимация перехода к state.battle.
+function animateBattleUpdate(anim, prevBattle, payload) {
+  const nextBattle = state ? state.battle : null;
+  runBattleTransition(anim, prevBattle, nextBattle, payload);
+}
+
+// Ступень E (E3): финальный удар боя. Сервер кладёт в state_update/game_over опциональное
+// поле finalBattle { actions, battle, ended }, где battle — снимок боя сразу после
+// завершающего действия (в финальном state боя уже нет). Играем последний удар/каст/смерть
+// по diff(prevBattle → finalBattle.battle) в окне боя; ack (animation_complete) уходит из
+// finishAnimation, т.е. в пределах FINAL_BLOW_BUDGET_MS (≤ 400 мс). Затем onDone():
+// карта + баннер победы (победа над нейтралом) или оверлей game_over (PvP/поражение).
+function playFinalBlow(prevBattle, finalBattle, actionId, onDone) {
+  if (!prevBattle || !finalBattle || !finalBattle.battle) return false;
+  const anim = beginAnimation();
+  runBattleTransition(
+    anim,
+    prevBattle,
+    finalBattle.battle,
+    {
+      actionId,
+      actions: Array.isArray(finalBattle.actions) ? finalBattle.actions : [],
+    },
+    { finalBlow: true, onDone }
+  );
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Ступень C: звук, decor-эффекты, баннеры, hover, reduced-motion
+// ---------------------------------------------------------------------------
+
+function playSfxDeferred(name, delayMs) {
+  setTimeout(() => playSfx(name), Math.max(0, delayMs));
+}
+
+// decor-эффекты: рисуются после animation_complete, не поднимают isAnimating и не
+// продлевают animationLock. sample(elapsedMs, progress) возвращает fx для renderAll.
+function stopDecorFx() {
+  decorToken += 1;
+  if (decorRafId !== null) {
+    cancelFrame(decorRafId);
+    decorRafId = null;
+  }
+  decorFx = null;
+}
+
+function runDecorFx(durationMs, sample) {
+  stopDecorFx();
+  if (reducedMotion) return;
+  const token = decorToken;
+  const duration = Math.max(1, durationMs);
+  const startedAt = now();
+
+  const tick = () => {
+    if (token !== decorToken) return;
+    const elapsed = now() - startedAt;
+    const progress = Math.min(1, elapsed / duration);
+    decorFx = sample(elapsed, progress);
+    if (state) renderAll();
+    if (progress >= 1) {
+      decorFx = null;
+      decorRafId = null;
+      // decor-слой закончился — возвращаем ambient idle-цикл (если мы в бою).
+      syncIdleLoop();
+      return;
+    }
+    decorRafId = requestFrame(tick);
+  };
+
+  decorFx = sample(0, 0);
+  tick();
+}
+
+// ---------------------------------------------------------------------------
+// Ступень F, F2: ambient idle-цикл боя (детерминированная idle-поза юнитов).
+// Кадры рисует только renderBattle с timeMs = now(); панели и DOM не трогаются.
+// Цикл активен лишь в бою, без gate-анимаций/decor-эффектов, при включённом
+// движении и видимой вкладке; при reducedMotion рисуется статичный кадр (timeMs = 0).
+// ---------------------------------------------------------------------------
+
+function idleAllowed() {
+  return Boolean(
+    state &&
+      state.phase === 'battle' &&
+      state.battle &&
+      !gameOver &&
+      !isAnimating &&
+      !decorFx &&
+      !reducedMotion &&
+      typeof document !== 'undefined' &&
+      !document.hidden
+  );
+}
+
+function stopIdleLoop() {
+  if (idleRafId !== null) {
+    cancelFrame(idleRafId);
+    idleRafId = null;
+  }
+}
+
+// Один кадр idle: перерисовываем только боевой canvas (без renderAll и без DOM).
+function renderIdleFrame() {
+  if (!state || state.phase !== 'battle' || !state.battle || !battleCanvas) return;
+  const outFx = collectFx(null);
+  renderBattle(battleCanvas, state.battle, myPlayerId, outFx || undefined);
+}
+
+function idleTick() {
+  idleRafId = null;
+  if (!idleAllowed()) return;
+  // Следующий кадр планируем заранее, чтобы цикл не зависел от стоимости рендера.
+  idleRafId = requestFrame(idleTick);
+  idleFrames += 1;
+  renderIdleFrame();
+}
+
+// Запуск/остановка idle-цикла по текущему состоянию (вызывается из renderAll,
+// cancelActiveAnimation, смены reduced-motion, visibilitychange и конца decor-слоя).
+function syncIdleLoop() {
+  if (idleAllowed()) {
+    if (idleRafId === null) idleRafId = requestFrame(idleTick);
+  } else {
+    stopIdleLoop();
+  }
+}
+
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      stopIdleLoop();
+      return;
+    }
+    if (isAnimating) {
+      // Кадры анимации сами перерисуют canvas; syncIdleLoop сработает в finishAnimation.
+      return;
+    }
+    if (state) renderAll();
+    else syncIdleLoop();
+  });
+}
+
+function showBanner(text, kind) {
+  if (!battleBannerEl) return;
+  battleBannerEl.textContent = text;
+  battleBannerEl.className = 'battle-banner' + (kind ? ` battle-banner--${kind}` : '');
+  battleBannerEl.style.display = '';
+  if (bannerTimer) clearTimeout(bannerTimer);
+  bannerTimer = setTimeout(() => {
+    battleBannerEl.style.display = 'none';
+    battleBannerEl.textContent = '';
+    bannerTimer = null;
+  }, 1900);
+}
+
+function hideBanner() {
+  if (bannerTimer) {
+    clearTimeout(bannerTimer);
+    bannerTimer = null;
+  }
+  if (battleBannerEl) {
+    battleBannerEl.style.display = 'none';
+    battleBannerEl.textContent = '';
+  }
+}
+
+// Всплывающий текст над тайлом карты (decor): "+100" gold, "+1" найм.
+function pulseMapFloater(tileX, tileY, text, color, durationMs) {
+  const px = (tileX + 0.5) * TILE_SIZE;
+  const py = (tileY + 0.2) * TILE_SIZE;
+  runDecorFx(durationMs, (elapsed, progress) => ({
+    floaters: [
+      {
+        x: px,
+        y: py - 10 * easeOutQuad(progress),
+        text,
+        color,
+        size: 12,
+        alpha: progress < 0.6 ? 1 : Math.max(0, 1 - (progress - 0.6) / 0.4),
+      },
+    ],
+  }));
+}
+
+// Баннер раунда по центру боя (decor, canvas) + звук.
+function runRoundBanner(round) {
+  if (!round) return;
+  playSfx('round');
+  runDecorFx(900, (elapsed, progress) => ({
+    banner: {
+      text: `Раунд ${round}`,
+      alpha: progress < 0.65 ? 1 : Math.max(0, 1 - (progress - 0.65) / 0.35),
+    },
+  }));
+}
+
+// Шахта, сменившая владельца между состояниями (захват во время move_hero).
+function findCapturedMine(oldState, newState) {
+  if (!oldState || !newState) return null;
+  const oldTiles = oldState.map && oldState.map.tiles;
+  const newTiles = newState.map && newState.map.tiles;
+  if (!Array.isArray(oldTiles) || !Array.isArray(newTiles)) return null;
+  for (let i = 0; i < newTiles.length; i++) {
+    const nt = newTiles[i];
+    const ot = oldTiles[i];
+    if (!nt || !ot) continue;
+    if (nt.object === 'mine' && nt.owner && nt.owner !== ot.owner) {
+      return { x: nt.x, y: nt.y, owner: nt.owner };
+    }
+  }
+  return null;
+}
+
+// Быстрые действия (end_turn / build / recruit): звук сразу, декор — после ack.
+function scheduleQuickEffects(anim, oldState, payload) {
+  const lastType = payload.lastAction && payload.lastAction.type;
+
+  if (lastType === 'build_barracks') {
+    playSfx('build');
+    anim.onFinish = () => {
+      const builder = (state.players || []).find((p) => {
+        const op = oldState && oldState.players ? oldState.players.find((x) => x.id === p.id) : null;
+        return op && op.hasBarracks === false && p.hasBarracks === true;
+      });
+      if (builder && builder.townPos) {
+        runDecorFx(700, (elapsed) => ({
+          particles: evaluateBurst(
+            createBurst({
+              x: (builder.townPos.x + 0.5) * TILE_SIZE,
+              y: (builder.townPos.y + 0.45) * TILE_SIZE,
+              count: 10,
+              seed: hashString(`build:${payload.actionId}`),
+              spread: 8,
+              speedMin: 0.006,
+              speedMax: 0.02,
+              angleMin: Math.PI,
+              angleMax: Math.PI * 2,
+              gravity: -0.00001,
+              durMin: 420,
+              durMax: 760,
+              sizeMin: 2,
+              sizeMax: 4.5,
+              colors: ['rgba(214, 199, 160, 0.85)', 'rgba(180, 168, 140, 0.8)', 'rgba(150, 140, 118, 0.7)'],
+            }),
+            elapsed
+          ),
+        }));
+      }
+    };
+    return;
+  }
+
+  // H1: найм любого юнита (pikeman | archer | cavalry | mage) — «+1» над героем
+  if (RECRUIT_ACTIONS[lastType]) {
+    const unitType = RECRUIT_ACTIONS[lastType];
+    playSfx('recruit');
+    anim.onFinish = () => {
+      const recruiter = (state.players || []).find((p) => {
+        const op = oldState && oldState.players ? oldState.players.find((x) => x.id === p.id) : null;
+        const before =
+          op && op.hero && Array.isArray(op.hero.army)
+            ? op.hero.army.find((s) => s.type === unitType)
+            : null;
+        const after =
+          p.hero && Array.isArray(p.hero.army) ? p.hero.army.find((s) => s.type === unitType) : null;
+        return (after ? after.count : 0) > (before ? before.count : 0);
+      });
+      if (recruiter && recruiter.hero && recruiter.hero.pos) {
+        pulseMapFloater(recruiter.hero.pos.x, recruiter.hero.pos.y, '+1', '#c9f0b0', 700);
+      }
+    };
+    return;
+  }
+
+  if (lastType === 'end_turn') {
+    playSfx(state.currentPlayerId === myPlayerId ? 'turn_mine' : 'turn_other');
+    anim.onFinish = () => {
+      const earner = (state.players || []).find((p) => {
+        const op = oldState && oldState.players ? oldState.players.find((x) => x.id === p.id) : null;
+        return op && typeof p.gold === 'number' && p.gold > op.gold;
+      });
+      if (earner && earner.hero && earner.hero.pos) {
+        const op = oldState.players.find((x) => x.id === earner.id);
+        const diff = earner.gold - op.gold;
+        if (diff > 0) pulseMapFloater(earner.hero.pos.x, earner.hero.pos.y, `+${diff}`, '#ffd866', 800);
+      }
+    };
+    return;
+  }
+
+  // H2: выбор награды сундука — «+300» золотом или «+1 ур.» над героем
+  if (lastType === 'choose_chest_reward') {
+    playSfx('coin');
+    anim.onFinish = () => {
+      const ownerId = oldState && oldState.pendingReward ? oldState.pendingReward.playerId : null;
+      const chooser =
+        ownerId && Array.isArray(state.players) ? state.players.find((p) => p.id === ownerId) : null;
+      const before =
+        ownerId && oldState.players ? oldState.players.find((p) => p.id === ownerId) : null;
+      if (!chooser || !chooser.hero || !chooser.hero.pos) return;
+      const goldGain =
+        before && typeof chooser.gold === 'number' && typeof before.gold === 'number'
+          ? chooser.gold - before.gold
+          : 0;
+      const levelBefore =
+        before && before.hero && Number.isInteger(before.hero.level) ? before.hero.level : 1;
+      const levelAfter = Number.isInteger(chooser.hero.level) ? chooser.hero.level : 1;
+      if (goldGain > 0) {
+        pulseMapFloater(chooser.hero.pos.x, chooser.hero.pos.y, `+${goldGain}`, '#ffd866', 800);
+      } else if (levelAfter > levelBefore) {
+        pulseMapFloater(
+          chooser.hero.pos.x,
+          chooser.hero.pos.y,
+          `+${levelAfter - levelBefore} ур.`,
+          '#a8e6a0',
+          800
+        );
+      }
+    };
+    return;
+  }
+}
+
+// --- Hover-подсказка под курсором ---
+
+function clearHover() {
+  hoverFx = null;
+  if (mapCanvas) mapCanvas.style.cursor = '';
+  if (battleCanvas) battleCanvas.style.cursor = '';
+}
+
+function setHover(next, clickable) {
+  const canvas = state && state.phase === 'battle' ? battleCanvas : mapCanvas;
+  const other = canvas === mapCanvas ? battleCanvas : mapCanvas;
+  canvas.style.cursor = clickable ? 'pointer' : '';
+  other.style.cursor = '';
+  const same =
+    (hoverFx === null) === (next === null) &&
+    (!hoverFx ||
+      !next ||
+      (hoverFx.x === next.x &&
+        hoverFx.y === next.y &&
+        Boolean(hoverFx.attack) === Boolean(next.attack) &&
+        Boolean(hoverFx.ally) === Boolean(next.ally)));
+  if (same) return;
+  hoverFx = next || null;
+  if (state) renderAll();
+}
+
+// Ступень E5: подходит ли юнит под выбранное заклинание (fireball — враг, heal — свой стек).
+// Радиуса нет: и файрбол, и лечение бьют по любой клетке (distance на сервере не проверяется).
+function isSpellTarget(spell, unit) {
+  if (!unit || !myPlayerId) return false;
+  const info = SPELL_UI[spell];
+  if (!info) return false;
+  return info.target === 'ally' ? unit.owner === myPlayerId : unit.owner !== myPlayerId;
+}
+
+function isReachableMapTile(targetX, targetY) {
+  if (!state || state.phase !== 'adventure' || !myPlayerId || state.currentPlayerId !== myPlayerId) return false;
+  const me = state.players.find((p) => p.id === myPlayerId);
+  const other = state.players.find((p) => p.id !== myPlayerId);
+  if (!me || !other) return false;
+  if (targetX < 0 || targetY < 0 || targetX >= state.map.width || targetY >= state.map.height) return false;
+  const tile = state.map.tiles[targetY * state.map.width + targetX];
+  if (!tile || tile.terrain === 'forest') return false;
+  // Ступень D: тайл героя соперника — валидная цель (PvP-бой), поэтому не исключается.
+  // Шаг G1.3: радиус — по остатку очков перемещения (и не больше MOVE_RANGE).
+  const radius = Math.min(availableMovePoints(me.hero), MAP_MOVE_RANGE);
+  return Math.abs(targetX - me.hero.pos.x) + Math.abs(targetY - me.hero.pos.y) <= radius;
+}
+
+// Ступень D: цель на карте, клик по которой начинает бой (монстр или герой соперника).
+function isAttackMapTile(targetX, targetY) {
+  if (!state || !myPlayerId) return false;
+  const other = state.players.find((p) => p.id !== myPlayerId);
+  if (!other || !other.hero) return false;
+  const tile = state.map.tiles[targetY * state.map.width + targetX];
+  if (!tile) return false;
+  // Ступень F3: на скрытом туманом тайле (unseen/explored) не показываем атакующую
+  // подсказку — ни для монстра, ни для героя соперника. Ход в туман при этом разрешён.
+  if (fogView && !fogView.allVisible && cellFog(fogView, targetX, targetY) !== FOG_STATE.visible) {
+    return false;
+  }
+  if (tile.object === 'monster') return true;
+  return tile.x === other.hero.pos.x && tile.y === other.hero.pos.y;
+}
+
+function handleMapHover(event) {
+  if (!state || state.phase !== 'adventure' || isAnimating || gameOver) {
+    clearHover();
+    return;
+  }
+  const point = canvasPoint(mapCanvas, event);
+  if (!point) return;
+  // H3: координаты клика — в логическом окне; прибавляем камеру, чтобы получить мировые px.
+  const x = Math.floor((point.px + camera.x) / TILE_SIZE);
+  const y = Math.floor((point.py + camera.y) / TILE_SIZE);
+  if (x < 0 || y < 0 || x >= state.map.width || y >= state.map.height) {
+    clearHover();
+    return;
+  }
+  const clickable = isReachableMapTile(x, y);
+  const attack = clickable && isAttackMapTile(x, y);
+  setHover({ x, y, attack }, clickable);
+}
+
+function handleBattleHover(event) {
+  const currentUnit = myBattleUnit();
+  if (!currentUnit) {
+    clearHover();
+    return;
+  }
+  const point = canvasPoint(battleCanvas, event);
+  if (!point) return;
+  const x = Math.floor(point.px / BATTLE_CELL_SIZE);
+  const y = Math.floor(point.py / BATTLE_CELL_SIZE);
+  const grid = state.battle.grid;
+  if (x < 0 || y < 0 || x >= grid.width || y >= grid.height) {
+    clearHover();
+    return;
+  }
+  const target = state.battle.units.find((u) => u.pos.x === x && u.pos.y === y);
+
+  // Ступень E5: в режиме заклинания кликабельны только его цели (враги для fireball,
+  // свои стеки для heal); красная рамка — враг, зелёная — союзник.
+  if (spellMode) {
+    const valid = isSpellTarget(spellMode, target);
+    const ally = Boolean(valid && SPELL_UI[spellMode].target === 'ally');
+    setHover({ x, y, attack: valid && !ally, ally }, valid);
+    return;
+  }
+
+  const dist = Math.abs(x - currentUnit.pos.x) + Math.abs(y - currentUnit.pos.y);
+  // Ступень D: радиус атаки и хода — из статов юнита (стрелок бьёт с дистанции 3);
+  // ступень G2: заблокированный в ближнем бою стрелок бьёт только вплотную (радиус 1)
+  const attackRange = effectiveAttackRange(currentUnit, state.battle.units);
+  const moveRange = Number.isInteger(currentUnit.moveRange) ? currentUnit.moveRange : DEFAULT_UNIT_MOVE_RANGE;
+  let clickable = false;
+  let attack = false;
+  if (target) {
+    if (target.owner !== myPlayerId && dist <= attackRange) {
+      clickable = true;
+      attack = true;
+    }
+  } else if (dist <= moveRange) {
+    clickable = true;
+  }
+  setHover({ x, y, attack }, clickable);
+}
+
+// --- UI-полировка: кнопка звука, вспышки статуса ---
+
+function updateSoundButton() {
+  if (!soundToggleBtn) return;
+  const on = isSfxEnabled();
+  soundToggleBtn.textContent = on ? '🔊' : '🔇';
+  soundToggleBtn.setAttribute('aria-pressed', String(on));
+  soundToggleBtn.title = on ? 'Звук включён (клик — выключить)' : 'Звук выключен (клик — включить)';
+}
+
+function flashEl(el) {
+  if (!el || reducedMotion) return;
+  el.classList.remove('flash-up');
+  // перезапуск CSS-анимации: принудительный рефлоу
+  void el.offsetWidth;
+  el.classList.add('flash-up');
+  setTimeout(() => el.classList.remove('flash-up'), 720);
+}
+
+function pulseTurnBadge() {
+  if (reducedMotion || !turnBadgeEl) return;
+  badgePulse = true;
+  renderStatus();
+  setTimeout(() => {
+    badgePulse = false;
+    if (state) renderStatus();
+  }, 700);
+}
+
+// ---------------------------------------------------------------------------
+// Панель статуса, плашка хода и доступность кнопок (UI-хинт; сервер всё равно валидирует)
+// ---------------------------------------------------------------------------
+
+function updateTurnBadge() {
+  if (!turnBadgeEl) return;
+  const badge = turnBadgeView(state, myPlayerId, gameOver);
+  turnBadgeEl.textContent = badge.text;
+  turnBadgeEl.className = badge.className + (badgePulse && !reducedMotion ? ' turn-badge--pulse' : '');
+}
+
+function setButtonDisabled(button, disabled) {
+  if (button) button.disabled = Boolean(disabled);
+}
+
+// Ступень J1: «умные» кнопки — disabled + title с причиной (нет казармы, мало золота и т.п.).
+// Это только UI-хинт: правила всё равно проверяет сервер (см. messages_ru.js).
+const RECRUIT_BUTTONS = [
+  [recruitPikemanBtn, 'pikeman'],
+  [recruitArcherBtn, 'archer'],
+  [recruitCavalryBtn, 'cavalry'],
+  [recruitMageBtn, 'mage'],
+];
+
+function setSmartButton(button, hint) {
+  if (!button) return;
+  if (hint) {
+    button.disabled = true;
+    button.title = hint;
+  } else {
+    button.removeAttribute('title');
+  }
+}
+
+function applySmartActionButtons() {
+  const me =
+    state && Array.isArray(state.players) ? state.players.find((p) => p.id === myPlayerId) : null;
+  const baseHint = adventureBlockHint({ state, myPlayerId, isAnimating, gameOver });
+  setSmartButton(endTurnBtn, baseHint);
+  setSmartButton(buildBarracksBtn, barracksBlockHint({ player: me, baseHint }));
+  for (const [button, unit] of RECRUIT_BUTTONS) {
+    setSmartButton(button, recruitBlockHint({ player: me, cost: RECRUIT_COSTS[unit], baseHint }));
+  }
+}
+
+function updateControls() {
+  const canAdventure = canActInAdventure();
+  setButtonDisabled(endTurnBtn, !canAdventure);
+  setButtonDisabled(buildBarracksBtn, !canAdventure);
+  setButtonDisabled(recruitPikemanBtn, !canAdventure);
+  setButtonDisabled(recruitArcherBtn, !canAdventure);
+  setButtonDisabled(recruitCavalryBtn, !canAdventure); // H1
+  setButtonDisabled(recruitMageBtn, !canAdventure);    // H1
+  // J1: подсказка (title) и блокировка найма без казармы / при нехватке золота
+  applySmartActionButtons();
+
+  // H2: кнопки выбора награды сундука активны только когда приз ждёт своего игрока
+  const canReward = canChooseReward();
+  setButtonDisabled(rewardGoldBtn, !canReward);
+  setButtonDisabled(rewardLevelBtn, !canReward);
+
+  const unit = myBattleUnit();
+  setButtonDisabled(waitBtn, !unit);
+  // Ступень G2: «Оборона» доступна, когда сейчас ход моего юнита в бою
+  setButtonDisabled(defendBtn, !unit);
+
+  // Ступень D/E5: кнопки заклинаний доступны, если сейчас ход моего юнита и хватает маны
+  // на конкретное заклинание (fireball — 3, heal — 2). Активной подсвечивается выбранная.
+  const battle = state && state.phase === 'battle' ? state.battle : null;
+  const mana = battle && battle.mana ? battle.mana[myPlayerId] : null;
+  for (const [name, button] of [['fireball', spellBtn], ['heal', healBtn]]) {
+    const canCast = Boolean(unit) && typeof mana === 'number' && mana >= SPELL_UI[name].cost;
+    if (!canCast && spellMode === name) spellMode = null;
+    setButtonDisabled(button, !canCast);
+    if (button) button.classList.toggle('spell-btn--active', Boolean(canCast && spellMode === name));
+  }
+}
+
+// Панель статуса целиком перерисовывается из текущего state.
+// Ступень G3: отрисовать полоску — ширина в процентах, класс цвета по уровню
+// (high/mid/low) или фиксированный (мана), aria-valuenow/max и текст «значение/максимум».
+// Отсутствующие элементы безопасны; null-полоска сбрасывает заливку и текст в «—».
+function paintStatBar(fillEl, trackEl, textEl, bar, maxHint, fixedClass = null) {
+  const percent = bar ? bar.percent : 0;
+  if (fillEl) {
+    fillEl.style.width = `${percent}%`;
+    fillEl.className = fixedClass
+      ? `stat-bar-fill ${fixedClass}`
+      : `stat-bar-fill stat-bar-fill--${bar ? bar.level : 'low'}`;
+  }
+  if (textEl) textEl.textContent = bar ? bar.text : '—';
+  if (trackEl) {
+    const now = bar ? (Number.isFinite(bar.value) ? bar.value : bar.hp) : 0;
+    trackEl.setAttribute('aria-valuenow', String(Number.isFinite(now) ? now : 0));
+    if (Number.isFinite(maxHint)) trackEl.setAttribute('aria-valuemax', String(maxHint));
+  }
+}
+
+function renderStatus() {
+  youEl.textContent = myPlayerId || '—';
+  updateTurnBadge();
+
+  if (!state) {
+    turnEl.textContent = '—';
+    goldEl.textContent = '—';
+    heroEl.textContent = '—';
+    minesEl.textContent = '—';
+    barracksEl.textContent = '—';
+    seqEl.textContent = '—';
+    if (manaEl) manaEl.textContent = '—';
+    if (battleManaEl) battleManaEl.textContent = 'Мана: —';
+    // Ступень G3: без состояния полоска маны в бою пустая
+    paintStatBar(battleManaFillEl, battleManaBarEl, null, null, HERO_MAX_MANA_HINT, 'stat-bar-fill--mana');
+    updateControls();
+    return;
+  }
+
+  const me = state.players.find((p) => p.id === myPlayerId);
+  const activeId = activePlayerId(state);
+  const ownedMines = state.map.tiles.filter(
+    (tile) => tile.object === 'mine' && tile.owner === myPlayerId
+  ).length;
+
+  turnEl.textContent = activeId || '—';
+  // Ступень I3: в партии против ИИ подписываем ход бота
+  if (vsAiMode && activeId === 'p2') turnEl.textContent = 'p2 (ИИ)';
+  goldEl.textContent = me ? String(me.gold) : '—';
+  heroEl.textContent = me ? `(${me.hero.pos.x},${me.hero.pos.y})` : '—';
+  minesEl.textContent = String(ownedMines);
+  barracksEl.textContent = me && me.hasBarracks ? 'да' : 'нет';
+  seqEl.textContent = String(state.actionSeq);
+  // Ступень E5: мана есть и на карте (hero.mana, растёт на +2 за end_turn), и в бою
+  // (battle.mana) — в бою показываем боевую, вне боя — героя; то же в панели боя.
+  const battleMana = state.battle && state.battle.mana ? state.battle.mana[myPlayerId] : null;
+  const heroMana = me && me.hero && typeof me.hero.mana === 'number' ? me.hero.mana : null;
+  const manaValue = typeof battleMana === 'number' ? battleMana : heroMana;
+  const manaText = typeof manaValue === 'number' ? String(manaValue) : '—';
+  if (manaEl) manaEl.textContent = manaText;
+  if (battleManaEl) battleManaEl.textContent = `Мана: ${manaText}`;
+  // Ступень G3: полоска маны в панели боя (та же величина, что в подписи)
+  const battleManaBar = typeof manaValue === 'number' ? valueBar(manaValue, HERO_MAX_MANA_HINT) : null;
+  paintStatBar(battleManaFillEl, battleManaBarEl, null, battleManaBar, HERO_MAX_MANA_HINT, 'stat-bar-fill--mana');
+
+  // Ступень C: подсветка изменившихся значений и пульс плашки при смене хода
+  const goldText = goldEl.textContent;
+  const minesText = minesEl.textContent;
+  const turnValue = activeId;
+  const turnChanged = lastUiValues.turn !== null && lastUiValues.turn !== turnValue;
+  if (lastUiValues.gold !== null && lastUiValues.gold !== goldText) flashEl(goldEl);
+  if (lastUiValues.mines !== null && lastUiValues.mines !== minesText) flashEl(minesEl);
+  // Ступень E5: мана выросла (end_turn) или потрачена (каст) — подсвечиваем значение
+  if (lastUiValues.mana !== null && lastUiValues.mana !== manaText) flashEl(manaEl);
+  lastUiValues.gold = goldText;
+  lastUiValues.mines = minesText;
+  lastUiValues.turn = turnValue;
+  lastUiValues.mana = manaText;
+
+  updateControls();
+
+  if (turnChanged) pulseTurnBadge();
+}
+
+// ---------------------------------------------------------------------------
+// Ступень D: очередь хода в бою (клиент вычисляет её сам — в BattleState её нет)
+// ---------------------------------------------------------------------------
+
+// Приоритет владельца при равной инициативе — та же формула, что в server/battle.js:
+// attacker -> defender -> neutral, затем по id.
+function ownerRank(owner, attackerId, defenderId) {
+  if (owner === attackerId) return 0;
+  if (owner === defenderId) return 1;
+  if (owner === 'neutral') return 2;
+  return 3;
+}
+
+function initiativeOf(unit) {
+  if (Number.isInteger(unit.initiative)) return unit.initiative;
+  const fallback = UNIT_INITIATIVE_FALLBACK[unit.type];
+  return fallback === undefined ? 0 : fallback;
+}
+
+function computeTurnQueue(battle) {
+  const units = Array.isArray(battle.units) ? battle.units.slice() : [];
+  units.sort((a, b) => {
+    const ia = initiativeOf(a);
+    const ib = initiativeOf(b);
+    if (ia !== ib) return ib - ia;
+    const ra = ownerRank(a.owner, battle.attackerId, battle.defenderId);
+    const rb = ownerRank(b.owner, battle.attackerId, battle.defenderId);
+    if (ra !== rb) return ra - rb;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
+  return units;
+}
+
+// Шаг G1.2: палитра игрока из state по playerId (p1/p2); для neutral/неизвестных — null.
+function playerPaletteFor(playerId) {
+  if (playerId !== 'p1' && playerId !== 'p2') return null;
+  return paletteForPlayer(playerColorMap(state)[playerId], playerId);
+}
+
+// Inline-цвета чипа очереди хода: рамка и текст из палитры игрока.
+// Фон не трогаем, чтобы сохранить подсветку текущего чипа (.order-chip--current).
+function styleOrderChip(el, playerId) {
+  const palette = playerPaletteFor(playerId);
+  if (!palette) return;
+  el.style.borderColor = palette.base;
+  el.style.color = palette.light;
+}
+
+// Inline-цвета плашки владельца в панели героя; для neutral/none сбрасываем прежние.
+function styleHeroOwner(el, playerId) {
+  const palette = playerPaletteFor(playerId);
+  if (!palette) {
+    el.style.borderColor = '';
+    el.style.backgroundColor = '';
+    el.style.color = '';
+    return;
+  }
+  el.style.borderColor = palette.base;
+  el.style.backgroundColor = palette.ui.background;
+  el.style.color = palette.ui.text;
+}
+
+// Полоса очереди хода под заголовком «Бой»: «Раунд N» + чипы юнитов (текущий подсвечен).
+// Ступень F2: у каждого чипа — мини-иконка юнита (canvas 24×24) перед подписью;
+// DOM пересобирается только при изменении очереди (кэш по lastOrderKey).
+function renderBattleOrder() {
+  if (!battleOrderEl) return;
+  if (!state || state.phase !== 'battle' || !state.battle) {
+    battleOrderEl.style.display = 'none';
+    if (lastOrderKey !== null) {
+      battleOrderEl.textContent = '';
+      lastOrderKey = null;
+    }
+    return;
+  }
+
+  const battle = state.battle;
+  const queue = computeTurnQueue(battle);
+  const round = Number.isInteger(battle.round) ? battle.round : 1;
+  const playerColors = playerColorMap(state);
+  const orderKey = JSON.stringify([
+    playerColors.p1,
+    playerColors.p2,
+    round,
+    battle.currentUnitId || null,
+    queue.map((u) => [u.id, u.type, u.count, u.owner]),
+  ]);
+  if (orderKey === lastOrderKey) return;
+  lastOrderKey = orderKey;
+
+  battleOrderEl.style.display = '';
+  battleOrderEl.textContent = '';
+
+  const roundEl = document.createElement('span');
+  roundEl.className = 'order-round';
+  roundEl.textContent = `Раунд ${round}`;
+  battleOrderEl.appendChild(roundEl);
+
+  for (const unit of queue) {
+    const chip = document.createElement('span');
+    const ownerClass = unit.owner === 'neutral' ? 'neutral' : unit.owner;
+    const currentClass = unit.id === battle.currentUnitId ? ' order-chip--current' : '';
+    chip.className = 'order-chip order-chip--' + ownerClass + currentClass;
+    styleOrderChip(chip, unit.owner);
+
+    const icon = document.createElement('canvas');
+    icon.className = 'order-icon';
+    icon.width = 24;
+    icon.height = 24;
+    icon.setAttribute('aria-hidden', 'true');
+    renderUnitIcon(icon, unit.type, { owner: unit.owner, color: playerColors[unit.owner] });
+
+    const label = document.createElement('span');
+    label.className = 'order-chip-label';
+    label.textContent = unit.type + ' ' + unit.count + ' (' + unit.owner + ')';
+
+    chip.appendChild(icon);
+    chip.appendChild(label);
+    battleOrderEl.appendChild(chip);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Ступень F, шаг F1: панель героя (портрет, армия, доход с шахт) и миникарта.
+// Только отображение state: ничего не мутирует, на сервер не отправляет.
+// ---------------------------------------------------------------------------
+
+// H2: панель выбора награды открытого сундука — видна своему игроку в его ход
+// и только пока state.pendingReward не выбран. Тексты кнопок — из pendingReward
+// (фолбэк — хинты CHEST_GOLD_HINT / CHEST_LEVEL_HINT в reward_view.js).
+function renderRewardPanel() {
+  if (!rewardPanelEl) return;
+  const view = getRewardView(state, myPlayerId);
+  rewardPanelEl.style.display = view.visible ? '' : 'none';
+  if (!view.visible) return;
+  if (rewardTextEl) rewardTextEl.textContent = 'Сундук с сокровищами! Выберите награду:';
+  if (rewardGoldBtn) rewardGoldBtn.textContent = view.goldText;
+  if (rewardLevelBtn) rewardLevelBtn.textContent = view.levelText;
+}
+
+function renderHeroPanel(fx = null) {
+  if (!heroPanelEl) return;
+
+  const view = getHeroView(state, myPlayerId);
+  const playerColors = playerColorMap(state);
+
+  // Тексты и армию обновляем только при изменении данных, чтобы не перестраивать
+  // DOM на каждом rAF-кадре проезда героя (state во время анимации уже финальный).
+  const viewKey = JSON.stringify([
+    view.ready,
+    view.playerId,
+    playerColors[view.playerId] || null,
+    view.gold,
+    view.ownedMines,
+    view.income,
+    view.movePoints,
+    view.level,
+    view.hp,
+    view.mana,
+    view.armyInBattle,
+    view.army.map((stack) => [
+      stack.type,
+      stack.count,
+      stack.hpBar ? [stack.hpBar.hp, stack.hpBar.max] : null,
+    ]),
+  ]);
+  if (viewKey !== lastHeroViewKey) {
+    lastHeroViewKey = viewKey;
+
+    if (heroOwnerEl) {
+      heroOwnerEl.textContent = view.playerId || '—';
+      heroOwnerEl.className =
+        'hero-owner ' +
+        (view.playerId === 'p1'
+          ? 'hero-owner--p1'
+          : view.playerId === 'p2'
+            ? 'hero-owner--p2'
+            : 'hero-owner--none');
+      styleHeroOwner(heroOwnerEl, view.playerId);
+    }
+    if (heroGoldEl) heroGoldEl.textContent = view.goldText;
+    if (heroMinesEl) heroMinesEl.textContent = view.minesText;
+    if (heroIncomeEl) heroIncomeEl.textContent = view.incomeText;
+    if (heroMovePointsEl) heroMovePointsEl.textContent = view.movePointsText;
+    // H2: уровень героя и его бонус к атаке/защите юнитов в бою
+    if (heroLevelEl) heroLevelEl.textContent = view.levelText;
+    if (heroBonusEl) heroBonusEl.textContent = view.bonusText || '—';
+    if (heroArmyTotalEl) heroArmyTotalEl.textContent = view.ready ? `Всего: ${view.total}` : '';
+    // Ступень G3: полоски HP и маны героя
+    paintStatBar(heroHpFillEl, heroHpBarEl, heroHpTextEl, view.hpBar, HERO_MAX_HP_HINT);
+    paintStatBar(
+      heroManaFillEl,
+      heroManaBarEl,
+      heroManaTextEl,
+      view.manaBar,
+      HERO_MAX_MANA_HINT,
+      'stat-bar-fill--mana'
+    );
+
+    if (heroArmyEl) {
+      heroArmyEl.textContent = '';
+      if (!view.ready) {
+        const empty = document.createElement('div');
+        empty.className = 'army-empty';
+        empty.textContent = '—';
+        heroArmyEl.appendChild(empty);
+      } else if (view.armyEmpty) {
+        const empty = document.createElement('div');
+        empty.className = 'army-empty';
+        empty.textContent = 'Армия пуста';
+        heroArmyEl.appendChild(empty);
+      } else {
+        for (const stack of view.army) {
+          const item = document.createElement('div');
+          item.className = 'army-item';
+          const row = document.createElement('div');
+          row.className = 'army-row';
+          const name = document.createElement('span');
+          name.className = 'army-name';
+          // Ступень F2: мини-иконка стека перед названием (рамка — цветом игрока).
+          const icon = document.createElement('canvas');
+          icon.className = 'army-icon';
+          icon.width = 24;
+          icon.height = 24;
+          icon.setAttribute('aria-hidden', 'true');
+          renderUnitIcon(icon, stack.type, {
+            owner: view.playerId,
+            color: playerColors[view.playerId],
+          });
+          const label = document.createElement('span');
+          label.className = 'army-label';
+          label.textContent = stack.label;
+          name.appendChild(icon);
+          name.appendChild(label);
+          const count = document.createElement('span');
+          count.className = 'army-count';
+          count.textContent = `×${stack.count}`;
+          row.appendChild(name);
+          row.appendChild(count);
+          item.appendChild(row);
+          // Ступень G3: полоска HP стека (в бою — доля от стартового размера стека)
+          if (stack.hpBar) {
+            const hpRow = document.createElement('div');
+            hpRow.className = 'army-hp';
+            const track = document.createElement('span');
+            track.className = 'stat-bar-track';
+            track.setAttribute('role', 'progressbar');
+            track.setAttribute('aria-label', `Здоровье стека: ${stack.label}`);
+            track.setAttribute('aria-valuemin', '0');
+            track.setAttribute('aria-valuemax', String(stack.hpBar.max));
+            track.setAttribute('aria-valuenow', String(stack.hpBar.hp));
+            const fill = document.createElement('span');
+            fill.className = `stat-bar-fill stat-bar-fill--${stack.hpBar.level}`;
+            fill.style.width = `${stack.hpBar.percent}%`;
+            track.appendChild(fill);
+            const text = document.createElement('span');
+            text.className = 'army-hp-text';
+            text.textContent = stack.hpBar.text;
+            hpRow.appendChild(track);
+            hpRow.appendChild(text);
+            item.appendChild(hpRow);
+          }
+          heroArmyEl.appendChild(item);
+        }
+        if (view.armyInBattle) {
+          const note = document.createElement('div');
+          note.className = 'army-note';
+          note.textContent = 'в бою — текущие потери';
+          heroArmyEl.appendChild(note);
+        }
+      }
+    }
+  }
+
+  // Портрет перерисовываем при смене игрока или его цвета (blue/red/green/gold).
+  const portraitOwner = view.playerId || null;
+  const portraitColor = portraitOwner ? playerColors[portraitOwner] : null;
+  const portraitKey = portraitOwner ? `${portraitOwner}:${portraitColor}` : null;
+  if (heroPortraitEl && lastHeroPortraitId !== portraitKey) {
+    lastHeroPortraitId = portraitKey;
+    renderHeroPortrait(heroPortraitEl, portraitOwner, portraitColor);
+  }
+
+  // Миникарта — каждый вызов: во время проезда героя fx.heroPos двигает маркер
+  // синхронно с большой картой (без новых таймеров и без влияния на animationLock).
+  if (minimapCanvas) {
+    renderMinimap(minimapCanvas, state, myPlayerId, {
+      heroPos: fx && fx.heroPos ? fx.heroPos : null,
+      fog: fogView,
+      camera, // H3: рамка окна камеры 16×12 на миникарте 24×18
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Ступень F, шаг F3: клиентский туман войны.
+// Модель и сериализация — в public/fog.js; здесь память sessionStorage и снимок для рендера.
+// Туман — только отображение: state и сервер не меняются, клики/ходы валидирует сервер.
+// ---------------------------------------------------------------------------
+
+function fogStorage() {
+  try {
+    return typeof window !== 'undefined' ? window.sessionStorage : null;
+  } catch (err) {
+    // sessionStorage недоступен (приватный режим/политики) — туман живёт только в памяти.
+    return null;
+  }
+}
+
+function fogCellName(cell) {
+  if (cell === FOG_STATE.visible) return 'visible';
+  if (cell === FOG_STATE.explored) return 'explored';
+  return 'unseen';
+}
+
+// Пересобрать снимок тумана по текущему state и памяти.
+//   reset: новая партия (game_start) — память очищается, explored с нуля;
+//   load:  реконнект/F5 (state_sync) — память читается из sessionStorage и дополняется;
+//   иначе: обычное обновление state_update — память дополняется текущей видимостью.
+function updateFog({ load = false, reset = false } = {}) {
+  if (!state || !myPlayerId || !state.map) {
+    fogView = null;
+    return;
+  }
+  const width = state.map.width;
+  const height = state.map.height;
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
+    fogView = null;
+    return;
+  }
+  const size = width * height;
+  const key = fogStorageKey(roomId, myPlayerId);
+  const storage = fogStorage();
+
+  if (reset) {
+    fogMemoryKey = key;
+    fogExplored = new Uint8Array(size);
+    fogSaved = '';
+    clearFogMemory(storage, key);
+  } else if (load || fogMemoryKey !== key || !fogExplored || fogExplored.length !== size) {
+    const stored = loadFogMemory(storage, key, size);
+    const prev =
+      fogMemoryKey === key && fogExplored && fogExplored.length === size ? fogExplored : null;
+    fogExplored = prev ? mergeExplored(prev, stored) : stored;
+    fogMemoryKey = key;
+  }
+
+  fogExplored = mergeExplored(fogExplored, computeVisible(state, myPlayerId));
+  const encoded = serializeExplored(fogExplored);
+  if (encoded !== fogSaved) {
+    saveFogMemory(storage, key, fogExplored);
+    fogSaved = encoded;
+  }
+  fogView = fogViewFor(state, myPlayerId, fogExplored, { revealAll: gameOver });
+}
+
+// Отладочная сводка тумана (window.tbsDebug): счётчики клеток и ключ памяти.
+function fogSummary() {
+  if (!fogView || !fogView.cells) return null;
+  let visible = 0;
+  let explored = 0;
+  let unseen = 0;
+  for (let i = 0; i < fogView.cells.length; i++) {
+    const c = fogView.cells[i];
+    if (c === FOG_STATE.visible) visible += 1;
+    else if (c === FOG_STATE.explored) explored += 1;
+    else unseen += 1;
+  }
+  return {
+    allVisible: Boolean(fogView.allVisible),
+    visible,
+    explored,
+    unseen,
+    storageKey: fogMemoryKey,
+  };
+}
+
+// Ступень C/E5/F2: собираем fx для рендера = decor-слой + заклинание + hover
+// (только без gate-анимации, если fx не передан) + туман войны + явный fx.
+// В бою добавляем timeMs для idle-позы юнитов (при reducedMotion — 0, статичный кадр).
+function collectFx(fx = null) {
+  // Ступень E5: выбран режим заклинания — передаём в рендер боя список подходящих целей
+  let spellFx = null;
+  if (spellMode && state.phase === 'battle' && state.battle && !isAnimating) {
+    const currentUnit = state.battle.units.find((u) => u.id === state.battle.currentUnitId);
+    if (currentUnit && currentUnit.owner === myPlayerId) {
+      spellFx = {
+        spellTargets: {
+          kind: SPELL_UI[spellMode].target,
+          ids: state.battle.units.filter((u) => isSpellTarget(spellMode, u)).map((u) => u.id),
+        },
+      };
+    }
+  }
+
+  const merged = Object.assign(
+    {},
+    decorFx || {},
+    spellFx || {},
+    hoverFx && !fx ? { hoverTile: hoverFx } : {},
+    fogView ? { fog: fogView } : {},
+    fx || {},
+    { playerColors: playerColorMap(state) }
+  );
+  if (state.phase === 'battle' && state.battle && !Number.isFinite(merged.timeMs)) {
+    merged.timeMs = reducedMotion ? 0 : now();
+  }
+  return Object.keys(merged).length > 0 ? merged : null;
+}
+
+// ---------------------------------------------------------------------------
+// Ступень G3: резкая HD-графика — буферы канв под devicePixelRatio
+// ---------------------------------------------------------------------------
+
+// Логические размеры канв (как в index.html и в рендерах): карта 16×12 тайлов по 32 px,
+// бой 8×6 клеток по 64 px, миникарта 160×120, портрет 96×96. Размеры буферов в пикселях
+// устройства считает syncCanvasBuffer; рендеры и хит-тесты остаются в логических px.
+function mapLogicalSize() {
+  // H3: логическое окно карты фиксировано (16×12 тайлов = 512×384), камера показывает
+  // срез мира 24×18; буфер канвы по-прежнему считается от этого окна и DPR.
+  return { width: VIEW_WIDTH, height: VIEW_HEIGHT };
+}
+
+function battleLogicalSize() {
+  const grid = state && state.battle && state.battle.grid;
+  const cols = grid && Number.isInteger(grid.width) && grid.width > 0 ? grid.width : 8;
+  const rows = grid && Number.isInteger(grid.height) && grid.height > 0 ? grid.height : 6;
+  return { width: cols * BATTLE_CELL_SIZE, height: rows * BATTLE_CELL_SIZE };
+}
+
+// Ширина канвы в CSS-пикселях (0 — панель скрыта или канва ещё не разложена).
+function cssWidthOf(canvas) {
+  if (!canvas) return 0;
+  if (Number.isFinite(canvas.clientWidth) && canvas.clientWidth > 0) return canvas.clientWidth;
+  if (typeof canvas.getBoundingClientRect === 'function') {
+    const rect = canvas.getBoundingClientRect();
+    if (rect && rect.width > 0) return rect.width;
+  }
+  return 0;
+}
+
+// Пересобирает буферы всех канв под текущий devicePixelRatio и CSS-размер.
+// Возвращает true, если хотя бы один буфер изменился (тогда нужна перерисовка кадра).
+function syncCanvasBuffers() {
+  const dpr = readDevicePixelRatio(window);
+  const mapSize = mapLogicalSize();
+  const battleSize = battleLogicalSize();
+  let changed = false;
+  const targets = [
+    [mapCanvas, mapSize.width, mapSize.height],
+    [battleCanvas, battleSize.width, battleSize.height],
+    [minimapCanvas, MINIMAP_WIDTH, MINIMAP_HEIGHT],
+    [heroPortraitEl, PORTRAIT_SIZE, PORTRAIT_SIZE],
+  ];
+  for (const [canvas, width, height] of targets) {
+    if (!canvas) continue;
+    const result = syncCanvasBuffer(canvas, width, height, dpr, cssWidthOf(canvas));
+    if (result.changed) changed = true;
+  }
+  return changed;
+}
+
+// Сводка масштабов канв для живого смоука (window.tbsDebug.canvasScale).
+function canvasScaleSummary() {
+  const out = { dpr: readDevicePixelRatio(window) };
+  const targets = [
+    ['map', mapCanvas],
+    ['battle', battleCanvas],
+    ['minimap', minimapCanvas],
+    ['portrait', heroPortraitEl],
+  ];
+  for (const [name, canvas] of targets) {
+    if (!canvas) continue;
+    const logical = logicalSizeOf(canvas);
+    out[name] = {
+      width: canvas.width,
+      height: canvas.height,
+      logicalWidth: logical.width,
+      logicalHeight: logical.height,
+      scale: canvasScaleOf(canvas, logical.width),
+    };
+  }
+  return out;
+}
+
+// Ступень G3: смена размера окна/панели или devicePixelRatio → пересобрать буферы и
+// перерисовать кадр. Обработчик троттлится через requestAnimationFrame.
+let resizeRafId = null;
+
+function handleCanvasResize() {
+  const changed = syncCanvasBuffers();
+  if (changed && state) renderAll(null);
+}
+
+function requestCanvasResize() {
+  if (resizeRafId !== null) return;
+  if (typeof requestAnimationFrame !== 'function') {
+    handleCanvasResize();
+    return;
+  }
+  resizeRafId = requestAnimationFrame(() => {
+    resizeRafId = null;
+    handleCanvasResize();
+  });
+}
+
+// DPR может смениться на лету (окно перетащили на другой монитор) — пересоздаём media-запрос.
+function watchDevicePixelRatio() {
+  if (typeof window.matchMedia !== 'function') return;
+  const query = window.matchMedia(`(resolution: ${readDevicePixelRatio(window)}dppx)`);
+  if (query && typeof query.addEventListener === 'function') {
+    query.addEventListener('change', () => {
+      watchDevicePixelRatio();
+      requestCanvasResize();
+    });
+  }
+}
+
+// Подписка на ресайз окна, ресайз панелей (ResizeObserver) и смену DPR (matchMedia).
+function watchCanvasScale() {
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('resize', requestCanvasResize);
+  }
+  if (typeof ResizeObserver === 'function') {
+    const observer = new ResizeObserver(() => requestCanvasResize());
+    for (const el of [mapPanel, battlePanel, minimapCanvas, heroPortraitEl]) {
+      if (el) observer.observe(el);
+    }
+  }
+  watchDevicePixelRatio();
+}
+
+// Переключение панелей по фазе и полная перерисовка.
+// fx — необязательные параметры анимации для renderMap / renderBattle.
+function renderAll(fx = null) {
+  if (!state) return;
+
+  // H3: автоследование камеры за своим героем (если не включён свободный обзор).
+  if (!cameraFree) camera = cameraForHero(state, myPlayerId);
+
+  renderStatus();
+  renderBattleOrder();
+  renderHeroPanel(fx);
+  // H2: панель выбора награды открытого сундука (показывается/скрывается по state.pendingReward)
+  renderRewardPanel();
+
+  const outFx = collectFx(fx);
+
+  if (state.phase === 'battle' && state.battle) {
+    mapPanel.style.display = 'none';
+    battlePanel.style.display = '';
+    // Ступень J3: в бою городские кнопки под сценой скрыты (CSS body.battle-phase #action-bar)
+    if (document.body) document.body.classList.add('battle-phase');
+    lastBattle = state.battle;
+    // Ступень G3: панель боя только что показана — буфер под её CSS-размер и DPR
+    syncCanvasBuffers();
+    renderBattle(battleCanvas, state.battle, myPlayerId, outFx || undefined);
+  } else {
+    battlePanel.style.display = 'none';
+    mapPanel.style.display = '';
+    if (document.body) document.body.classList.remove('battle-phase');
+    lastBattle = state.battle || null;
+    // Ступень G3: буфер карты под её CSS-размер и DPR
+    syncCanvasBuffers();
+    renderMap(mapCanvas, state, myPlayerId, Object.assign({}, outFx || {}, { camera }));
+  }
+
+  // Ступень F2: в бою (без активных анимаций) запускаем/поддерживаем ambient idle-цикл.
+  syncIdleLoop();
+}
+
+// Координаты клика в ЛОГИЧЕСКИХ пикселях canvas (ступень G3: буфер может быть увеличен под
+// devicePixelRatio, а CSS-размер растянут; рендеры и хит-тесты работают в логических px).
+function canvasPoint(canvas, event) {
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width === 0 || rect.height === 0) return null;
+  const logical = logicalSizeOf(canvas);
+  const logicalWidth = logical.width > 0 ? logical.width : canvas.width;
+  const logicalHeight = logical.height > 0 ? logical.height : canvas.height;
+  const scaleX = logicalWidth / rect.width;
+  const scaleY = logicalHeight / rect.height;
+  return {
+    px: (event.clientX - rect.left) * scaleX,
+    py: (event.clientY - rect.top) * scaleY,
+  };
+}
+
+// Текущий юнит боя, если сейчас ход моего игрока (UI-хинт, не спамим отказы).
+function myBattleUnit() {
+  if (isAnimating || gameOver || !state || state.phase !== 'battle' || !state.battle) return null;
+  const currentUnit = state.battle.units.find((u) => u.id === state.battle.currentUnitId);
+  if (!currentUnit || currentUnit.owner !== myPlayerId) return null;
+  return currentUnit;
+}
+
+// Действия на карте доступны только в свой ход в фазе adventure и не во время анимации.
+// По gold кнопки не дизейблим: решение о цене и отказах принимает сервер.
+// H2: пока приз открытого сундука не выбран, прочие действия карты недоступны.
+function canActInAdventure() {
+  if (isAnimating || gameOver || !state || state.phase !== 'adventure') return false;
+  if (state.pendingReward) return false;
+  return state.currentPlayerId === myPlayerId;
+}
+
+// H2: выбор награды сундука доступен своему игроку в его ход в фазе adventure
+// и только пока state.pendingReward не выбран (правила проверяет сервер).
+function canChooseReward() {
+  if (isAnimating || gameOver || !state || state.phase !== 'adventure') return false;
+  if (state.currentPlayerId !== myPlayerId) return false;
+  const reward = state.pendingReward;
+  return Boolean(reward && reward.playerId === myPlayerId);
+}
+
+// H2: кнопки выбора награды сундука → action { type: 'choose_chest_reward', reward }
+function chooseChestReward(reward) {
+  if (!canChooseReward()) return;
+  playSfx('click');
+  socket.emit('action', { roomId, action: { type: 'choose_chest_reward', reward } });
+}
+
+if (rewardGoldBtn) {
+  rewardGoldBtn.addEventListener('click', () => chooseChestReward('gold'));
+}
+
+if (rewardLevelBtn) {
+  rewardLevelBtn.addEventListener('click', () => chooseChestReward('level'));
+}
+
+// Кнопка End turn: в фазе боя, в чужой ход и после конца игры не отправляем.
+endTurnBtn.addEventListener('click', () => {
+  if (!canActInAdventure()) return;
+  playSfx('click');
+  socket.emit('action', { roomId, action: { type: 'end_turn' } });
+});
+
+// Build Barracks → action { type: "build_barracks" }
+buildBarracksBtn.addEventListener('click', () => {
+  if (!canActInAdventure()) return;
+  playSfx('click');
+  socket.emit('action', { roomId, action: { type: 'build_barracks' } });
+});
+
+// Recruit pikeman → action { type: "recruit_pikeman" }
+recruitPikemanBtn.addEventListener('click', () => {
+  if (!canActInAdventure()) return;
+  playSfx('click');
+  socket.emit('action', { roomId, action: { type: 'recruit_pikeman' } });
+});
+
+// H3: перетаскивание карты (камера) и обзор по клику на миникарту.
+// Порог отделяет клик move_hero от панорамирования; при перетаскивании открывается
+// свободный обзор (cameraFree), который сбрасывается на следующем обновлении state.
+mapCanvas.addEventListener('pointerdown', (event) => {
+  if (!state || state.phase !== 'adventure') return;
+  if (event.button !== undefined && event.button !== 0) return;
+  mapDrag = {
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    camX: camera.x,
+    camY: camera.y,
+    moved: false,
+  };
+  suppressMapClick = false;
+});
+
+window.addEventListener('pointermove', (event) => {
+  if (!mapDrag || event.pointerId !== mapDrag.pointerId) return;
+  if (!state || !state.map) return;
+  const start = canvasPoint(mapCanvas, { clientX: mapDrag.startX, clientY: mapDrag.startY });
+  const current = canvasPoint(mapCanvas, event);
+  if (!start || !current) return;
+  const dx = current.px - start.px;
+  const dy = current.py - start.py;
+  if (!mapDrag.moved && Math.hypot(dx, dy) < MAP_DRAG_THRESHOLD) return;
+  mapDrag.moved = true;
+  cameraFree = true;
+  camera = clampCamera({ x: mapDrag.camX - dx, y: mapDrag.camY - dy }, state.map);
+  renderAll();
+});
+
+function endMapDrag(event) {
+  if (!mapDrag || event.pointerId !== mapDrag.pointerId) return;
+  suppressMapClick = mapDrag.moved;
+  mapDrag = null;
+}
+window.addEventListener('pointerup', endMapDrag);
+window.addEventListener('pointercancel', endMapDrag);
+
+function handleMinimapClick(event) {
+  if (!state || !state.map || !minimapCanvas) return;
+  const point = canvasPoint(minimapCanvas, event);
+  if (!point) return;
+  const map = state.map;
+  const tw = MINIMAP_WIDTH / map.width;
+  const th = MINIMAP_HEIGHT / map.height;
+  const tx = Math.floor(point.px / tw);
+  const ty = Math.floor(point.py / th);
+  if (tx < 0 || ty < 0 || tx >= map.width || ty >= map.height) return;
+  cameraFree = true;
+  camera = clampCamera(
+    {
+      x: (tx + 0.5) * TILE_SIZE - VIEW_WIDTH / 2,
+      y: (ty + 0.5) * TILE_SIZE - VIEW_HEIGHT / 2,
+    },
+    map
+  );
+  renderAll();
+}
+
+if (minimapCanvas) {
+  minimapCanvas.addEventListener('click', handleMinimapClick);
+}
+
+// Клик по карте → move_hero. Окончательную проверку делает сервер.
+mapCanvas.addEventListener('click', (event) => {
+  if (suppressMapClick) {
+    suppressMapClick = false;
+    return;
+  }
+  if (isAnimating || gameOver || state === null || state.phase !== 'adventure') return;
+  if (state.currentPlayerId !== myPlayerId) return;
+  // H2: пока не выбран приз открытого сундука, герой не ходит (сервер ответит reward_pending)
+  if (state.pendingReward) return;
+
+  const point = canvasPoint(mapCanvas, event);
+  if (!point) return;
+
+  const tileX = Math.floor((point.px + camera.x) / TILE_SIZE);
+  const tileY = Math.floor((point.py + camera.y) / TILE_SIZE);
+  if (tileX < 0 || tileY < 0 || tileX >= state.map.width || tileY >= state.map.height) return;
+
+  playSfx('click');
+  socket.emit('action', { roomId, action: { type: 'move_hero', to: { x: tileX, y: tileY } } });
+});
+
+// Клик по полю боя: по врагу → attack, по пустой клетке → move, по своему юниту → ничего.
+battleCanvas.addEventListener('click', (event) => {
+  const currentUnit = myBattleUnit();
+  if (!currentUnit) return;
+
+  const point = canvasPoint(battleCanvas, event);
+  if (!point) return;
+
+  const tileX = Math.floor(point.px / BATTLE_CELL_SIZE);
+  const tileY = Math.floor(point.py / BATTLE_CELL_SIZE);
+
+  const target = state.battle.units.find((u) => u.pos.x === tileX && u.pos.y === tileY);
+
+  // Ступень D/E5: режим заклинания — клик по подходящей цели кастует (враг для fireball,
+  // свой стек для heal), клик мимо отменяет режим.
+  if (spellMode) {
+    const mode = spellMode;
+    spellMode = null;
+    if (isSpellTarget(mode, target)) {
+      playSfx('click');
+      socket.emit('battle_action', {
+        roomId,
+        action: { type: 'spell', unitId: currentUnit.id, spell: mode, targetId: target.id },
+      });
+    } else {
+      log(`заклинание «${SPELL_UI[mode].name}» отменено`);
+      renderAll();
+    }
+    return;
+  }
+
+  if (target) {
+    if (target.owner !== myPlayerId) {
+      playSfx('click');
+      socket.emit('battle_action', {
+        roomId,
+        action: { type: 'attack', unitId: currentUnit.id, targetId: target.id },
+      });
+    }
+    return;
+  }
+
+  playSfx('click');
+  socket.emit('battle_action', {
+    roomId,
+    action: { type: 'move', unitId: currentUnit.id, to: { x: tileX, y: tileY } },
+  });
+});
+
+// Кнопка Wait: ждать может только текущий юнит моего игрока.
+waitBtn.addEventListener('click', () => {
+  const currentUnit = myBattleUnit();
+  if (!currentUnit) return;
+  playSfx('click');
+  socket.emit('battle_action', { roomId, action: { type: 'wait', unitId: currentUnit.id } });
+});
+
+// Ступень G2: кнопка «Оборона» — +2 к защите до начала следующего хода этого отряда.
+// Правила (+2, срок действия) проверяет сервер в applyDefend.
+if (defendBtn) {
+  defendBtn.addEventListener('click', () => {
+    const currentUnit = myBattleUnit();
+    if (!currentUnit) return;
+    playSfx('click');
+    socket.emit('battle_action', { roomId, action: { type: 'defend', unitId: currentUnit.id } });
+  });
+}
+
+// Ступень D/E5: кнопки заклинаний — включают/выключают режим выбора цели.
+// Кастует только текущий юнит моего игрока и только если хватает маны (сервер проверит сам).
+function toggleSpellMode(name) {
+  const currentUnit = myBattleUnit();
+  if (!currentUnit) return;
+  const battle = state && state.battle ? state.battle : null;
+  const mana = battle && battle.mana ? battle.mana[myPlayerId] : null;
+  if (typeof mana !== 'number' || mana < SPELL_UI[name].cost) return;
+  playSfx('click');
+  spellMode = spellMode === name ? null : name;
+  renderAll();
+}
+
+if (spellBtn) {
+  spellBtn.addEventListener('click', () => toggleSpellMode('fireball'));
+}
+
+if (healBtn) {
+  healBtn.addEventListener('click', () => toggleSpellMode('heal'));
+}
+
+// Ступень D: найм стрелка → action { type: recruit_archer }
+if (recruitArcherBtn) {
+  recruitArcherBtn.addEventListener('click', () => {
+    if (!canActInAdventure()) return;
+    playSfx('click');
+    socket.emit('action', { roomId, action: { type: 'recruit_archer' } });
+  });
+}
+
+// H1: найм кавалерии и мага → action { type: recruit_cavalry | recruit_mage }
+if (recruitCavalryBtn) {
+  recruitCavalryBtn.addEventListener('click', () => {
+    if (!canActInAdventure()) return;
+    playSfx('click');
+    socket.emit('action', { roomId, action: { type: 'recruit_cavalry' } });
+  });
+}
+
+if (recruitMageBtn) {
+  recruitMageBtn.addEventListener('click', () => {
+    if (!canActInAdventure()) return;
+    playSfx('click');
+    socket.emit('action', { roomId, action: { type: 'recruit_mage' } });
+  });
+}
+
+// Ступень C: hover-подсказки и курсор
+mapCanvas.addEventListener('mousemove', handleMapHover);
+mapCanvas.addEventListener('mouseleave', clearHover);
+battleCanvas.addEventListener('mousemove', handleBattleHover);
+battleCanvas.addEventListener('mouseleave', clearHover);
+
+// ---------------------------------------------------------------------------
+// Ступень G4: стартовое лобби (код комнаты, ссылка-приглашение, цвет знамени)
+// ---------------------------------------------------------------------------
+
+let lobbyOpen = true;            // экран лобби открыт (игровые панели скрыты) до game_start
+let lobbyWaiting = true;         // ждём второго игрока
+let roomColors = { p1: null, p2: null }; // цвета из комнаты (null — игрок ещё не вошёл)
+let pendingColor = null;         // цвет, выбранный до входа в комнату
+let joinedRoomId = '';           // комната, в которую этим сокетом уже отправлен join_room
+let lobbyNotice = '';            // H3: текст отказа комнаты, который не перетирают общие подсказки
+// Ступень I3: партия против бота p2 (режим «Против ИИ»): join_room уходит с vsAi: true,
+// статус подписывает ход бота, кнопка рестарта называется «Реванш».
+let vsAiMode = false;
+const DEFAULT_LOBBY_HINT = 'Выберите цвет знамени и создайте комнату или войдите по коду.';
+
+// Общая подсказка лобби. Пока показан отказ комнаты (lobbyNotice), она не перетирает его.
+function setLobbyHint(text) {
+  if (lobbyNotice) return;
+  if (lobbyHintEl) lobbyHintEl.textContent = text;
+}
+
+// Принудительно показать подсказку и снять удержание отказа (новый вход/новая комната).
+function showLobbyHint(text) {
+  lobbyNotice = '';
+  if (lobbyHintEl) lobbyHintEl.textContent = text;
+}
+
+// H3: отказ комнаты (уже идёт / заполнена) держим, пока игрок не изменит код или не войдёт в другую.
+function showLobbyRejection(text) {
+  lobbyNotice = text || '';
+  if (lobbyHintEl) lobbyHintEl.textContent = lobbyNotice;
+}
+
+// H3: убрать ?room=... из адресной строки без перезагрузки (после отказа комнаты).
+function clearRoomQuery() {
+  try {
+    if (!window.history || typeof window.history.replaceState !== 'function') return;
+    window.history.replaceState(null, '', stripRoomFromLocation(window.location));
+  } catch (err) {
+    /* ignore */
+  }
+}
+
+// Показать/скрыть экран лобби: пока он открыт, игровые панели прячет CSS (body.lobby-open).
+function setLobbyOpen(open) {
+  lobbyOpen = Boolean(open);
+  if (document.body) document.body.classList.toggle('lobby-open', lobbyOpen);
+  if (lobbyEl) lobbyEl.style.display = lobbyOpen ? '' : 'none';
+  if (lobbyOpen) renderLobby();
+}
+
+// Форма ввода кода — пока комната не выбрана; блок ожидания — когда комната уже есть.
+function renderLobby() {
+  if (!lobbyEl) return;
+  if (lobbyFormEl) lobbyFormEl.style.display = roomId ? 'none' : '';
+  if (lobbyWaitingEl) lobbyWaitingEl.style.display = roomId ? '' : 'none';
+  if (roomId) {
+    const link = inviteUrl(window.location, roomId);
+    if (lobbyCodeLabelEl) lobbyCodeLabelEl.textContent = roomId;
+    if (lobbyInviteLinkEl) lobbyInviteLinkEl.value = link;
+  }
+  renderLobbyPalette();
+}
+
+// Палитра: свой цвет подсвечен, цвет соперника заблокирован (disabled).
+function renderLobbyPalette() {
+  if (!lobbyPaletteEl) return;
+  const view = paletteView(roomColors, myPlayerId);
+  const selectedColor = view.myColor || pendingColor;
+  for (const button of lobbyPaletteEl.querySelectorAll('[data-color]')) {
+    const color = button.dataset ? button.dataset.color : button.getAttribute('data-color');
+    const swatch = view.swatches.find((item) => item.color === color);
+    const selected = Boolean(selectedColor) && color === selectedColor;
+    if (swatch) button.textContent = swatch.label;
+    button.setAttribute('aria-pressed', selected ? 'true' : 'false');
+    button.classList.toggle('is-selected', selected);
+    button.disabled = Boolean(swatch) && swatch.disabled && !selected;
+  }
+}
+
+// Клик по палитре: до входа в комнату цвет запоминаем локально, после — шлём choose_color.
+function chooseColorInLobby(color) {
+  if (!color) return;
+  if (!roomId) {
+    pendingColor = color;
+    setLobbyHint(`Цвет знамени: ${COLOR_LABELS[color] || color}. Создайте комнату или войдите по коду.`);
+    renderLobbyPalette();
+    return;
+  }
+  socket.emit('choose_color', { roomId, color });
+}
+
+// Код комнаты: два случайных байта из crypto (без генератора сессии).
+function makeRoomCode() {
+  const bytes = new Uint8Array(2);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    const stamp = Date.now();
+    bytes[0] = Math.floor(stamp / 7) & 0xff;
+    bytes[1] = stamp & 0xff;
+  }
+  return roomCodeFromBytes(Array.from(bytes));
+}
+
+// Один join_room на комнату для текущего сокета (после disconnect флаг сбрасывается).
+function emitJoin() {
+  if (!roomId || joinedRoomId === roomId) return;
+  joinedRoomId = roomId;
+  // Ступень I3: vsAi: true уходит только из режима «Против ИИ» (PvP-payload прежний).
+  const payload = vsAiMode
+    ? { roomId, sessionId: activeSessionId, vsAi: true }
+    : { roomId, sessionId: activeSessionId };
+  socket.emit('join_room', payload);
+}
+
+// Вход в комнату из лобби: нормализуем код, берём сессию этой комнаты и шлём join_room.
+function enterRoom(rawCode) {
+  const code = normalizeRoomCode(rawCode);
+  if (!isValidRoomCode(code)) {
+    setLobbyHint('Код комнаты: 2–24 символа, латиница, цифры и дефис (например cm-4821).');
+    return;
+  }
+  roomId = code;
+  joinedRoomId = '';
+  activeSessionId = loadOrCreateSessionId(code);
+  vsAiMode = false;
+  lobbyWaiting = true;
+  updateRoomLabel();
+  setLobbyOpen(true);
+  showLobbyHint(`Комната ${code}: ожидание соперника…`);
+  emitJoin();
+  if (pendingColor) socket.emit('choose_color', { roomId, color: pendingColor });
+}
+
+// Ступень I3: «Играть против ИИ» — новая комната сразу стартует с ботом p2
+// (сервер занимает слот p2 ботом и отвечает room_joined { waiting: false } + game_start).
+function enterAiRoom() {
+  const code = makeRoomCode();
+  if (lobbyCodeInput) lobbyCodeInput.value = code;
+  roomId = code;
+  joinedRoomId = '';
+  activeSessionId = loadOrCreateSessionId(code);
+  vsAiMode = true;
+  lobbyWaiting = false;
+  updateRoomLabel();
+  setLobbyOpen(true);
+  showLobbyHint('Игра против ИИ: партия начнётся сразу.');
+  emitJoin();
+  if (pendingColor) socket.emit('choose_color', { roomId, color: pendingColor });
+}
+
+// Ссылка-приглашение в буфер обмена (с фолбэком на выделение поля).
+async function copyInviteLink() {
+  const link = roomId ? inviteUrl(window.location, roomId) : '';
+  if (!link) return;
+  let copied = false;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(link);
+      copied = true;
+    }
+  } catch (err) {
+    copied = false;
+  }
+  if (!copied && lobbyInviteLinkEl) {
+    try {
+      lobbyInviteLinkEl.focus();
+      lobbyInviteLinkEl.select();
+      copied = document.execCommand('copy');
+    } catch (err) {
+      copied = false;
+    }
+  }
+  setLobbyHint(copied ? 'Ссылка-приглашение скопирована.' : 'Скопируйте ссылку вручную из поля выше.');
+}
+
+// Экран победы/поражения: текст результата + кнопка «Новая игра».
+function hideGameOver() {
+  if (gameOverTextEl) gameOverTextEl.textContent = '';
+  if (gameOverEl) gameOverEl.style.display = 'none';
+}
+
+// Кнопки и палитра лобби (клик по кнопкам цветов — через делегирование).
+if (lobbyCreateBtn) {
+  lobbyCreateBtn.addEventListener('click', () => {
+    playSfx('click');
+    const code = makeRoomCode();
+    if (lobbyCodeInput) lobbyCodeInput.value = code;
+    enterRoom(code);
+  });
+}
+
+if (lobbyJoinBtn) {
+  lobbyJoinBtn.addEventListener('click', () => {
+    playSfx('click');
+    enterRoom(lobbyCodeInput ? lobbyCodeInput.value : '');
+  });
+}
+
+// Ступень I3: одиночная партия против бота p2 (создаёт комнату и сразу запускает её).
+if (lobbyVsAiBtn) {
+  lobbyVsAiBtn.addEventListener('click', () => {
+    playSfx('click');
+    enterAiRoom();
+  });
+}
+
+if (lobbyCodeInput) {
+  lobbyCodeInput.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    playSfx('click');
+    enterRoom(lobbyCodeInput.value);
+  });
+  // H3: игрок изменил код — снимаем удержание отказа и возвращаем обычную подсказку.
+  lobbyCodeInput.addEventListener('input', () => {
+    if (!lobbyNotice) return;
+    lobbyNotice = '';
+    if (lobbyHintEl) lobbyHintEl.textContent = DEFAULT_LOBBY_HINT;
+  });
+}
+
+if (lobbyCopyBtn) {
+  lobbyCopyBtn.addEventListener('click', () => {
+    playSfx('click');
+    copyInviteLink();
+  });
+}
+
+if (lobbyPaletteEl) {
+  lobbyPaletteEl.addEventListener('click', (event) => {
+    const target =
+      event.target && typeof event.target.closest === 'function'
+        ? event.target.closest('[data-color]')
+        : null;
+    if (!target) return;
+    const color = target.dataset ? target.dataset.color : null;
+    playSfx('click');
+    chooseColorInLobby(color);
+  });
+}
+
+// Кнопка «Новая игра» на экране победы/поражения: партию сбрасывает сервер.
+if (restartBtn) {
+  restartBtn.addEventListener('click', () => {
+    if (!roomId) return;
+    playSfx('click');
+    socket.emit('restart_game', { roomId });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Ступень J2: встроенный экран правил (кнопка «Правила» в шапке)
+// ---------------------------------------------------------------------------
+
+function isRulesOpen() {
+  return Boolean(rulesModalEl && !rulesModalEl.hidden);
+}
+
+function setRulesOpen(open) {
+  if (!rulesModalEl) return;
+  rulesModalEl.hidden = !open;
+  if (document.body) document.body.classList.toggle('rules-open', Boolean(open));
+  if (open && rulesCloseBtn && typeof rulesCloseBtn.focus === 'function') rulesCloseBtn.focus();
+}
+
+if (rulesBtn) {
+  rulesBtn.addEventListener('click', () => {
+    playSfx('click');
+    setRulesOpen(rulesModalNext(isRulesOpen(), RULES_EVENTS.TOGGLE));
+  });
+}
+
+if (rulesCloseBtn) {
+  rulesCloseBtn.addEventListener('click', () => {
+    playSfx('click');
+    setRulesOpen(rulesModalNext(isRulesOpen(), RULES_EVENTS.CLOSE));
+  });
+}
+
+if (rulesModalEl) {
+  // Клик по затемнённому фону (или по кнопке «Понятно») закрывает окно; клик по карточке — нет.
+  rulesModalEl.addEventListener('click', (event) => {
+    if (!isRulesBackdropClick(event.target)) return;
+    setRulesOpen(rulesModalNext(isRulesOpen(), RULES_EVENTS.BACKDROP));
+  });
+}
+
+// Escape закрывает открытое окно правил — и в лобби, и во время партии.
+document.addEventListener('keydown', (event) => {
+  if (!isRulesOpen() || !isRulesEscape(event)) return;
+  setRulesOpen(rulesModalNext(true, RULES_EVENTS.ESCAPE));
+});
+
+// ---------------------------------------------------------------------------
+// События Socket.IO
+// ---------------------------------------------------------------------------
+
+socket.on('connect', () => {
+  window.socket = socket; // для отладки через DevTools
+  console.log('[socket] connected', socket.id);
+  log('Подключено к серверу', undefined, 'event');
+  // sessionId (ступень A): сервер узнаёт нас при переподключении после F5/обрыва.
+  // Ступень G4: в лобби комната ещё не выбрана — join_room отправит enterRoom().
+  emitJoin();
+});
+
+socket.on('room_joined', (payload) => {
+  myPlayerId = payload.playerId;
+  // Ступень I3: режим «Против ИИ» приходит только в AI-комнате (в PvP поля нет).
+  vsAiMode = payload.vsAi === true;
+  // Ступень G4: waiting — ждём соперника, значит лобби ещё открыто.
+  lobbyWaiting = Boolean(payload.waiting);
+  // Ступень J1: человеческие строки журнала вместо сырого payload.
+  if (payload.reconnected) {
+    log(`Возврат в комнату ${payload.roomId}: вы — ${payload.playerId}`, undefined, 'event');
+  } else if (payload.waiting) {
+    log(`Вы в комнате ${payload.roomId}: вы — ${payload.playerId}, ждём соперника`, undefined, 'event');
+  } else {
+    log(`Вы в комнате ${payload.roomId}: вы — ${payload.playerId}`, undefined, 'event');
+  }
+  if (lobbyOpen) renderLobby();
+  renderStatus();
+  renderHeroPanel();
+});
+
+// Ступень G4: цвета знамён комнаты (палитра лобби: свой подсвечен, чужой заблокирован).
+socket.on('room_colors', (payload) => {
+  roomColors = payload && payload.colors ? payload.colors : { p1: null, p2: null };
+  pendingColor = null;
+  if (lobbyOpen) {
+    renderLobby();
+    const view = paletteView(roomColors, myPlayerId);
+    if (view.myColor) {
+      const colorName = COLOR_LABELS[view.myColor] || view.myColor;
+      setLobbyHint(
+        lobbyWaiting && roomId
+          ? `Комната ${roomId}: ожидание соперника… Ваш цвет знамени: ${colorName}.`
+          : `Ваш цвет знамени: ${colorName}.`
+      );
+    }
+  }
+  log(
+    `Цвета знамён: p1 — ${COLOR_LABELS[roomColors.p1] || 'не выбран'}, p2 — ${COLOR_LABELS[roomColors.p2] || 'не выбран'}`,
+    undefined,
+    'event'
+  );
+});
+
+socket.on('game_start', (payload) => {
+  cancelActiveAnimation();
+  hideBanner();
+  hideGameOver();
+  prevState = null;
+  lastActionId = null;
+  lastBattle = null;
+  spellMode = null;
+  gameOver = false;
+  cameraFree = false; // H3: новая партия — камера снова следует за героем
+  state = payload.state;
+  // Ступень G4: партия началась (в т.ч. «Новая игра») — лобби закрывается, цвета из state.
+  lobbyWaiting = false;
+  // Ступень I3: game_start после «Реванша» приходит без vsAi — флаг режима сохраняем.
+  if (payload.vsAi === true) vsAiMode = true;
+  if (restartBtn) restartBtn.textContent = vsAiMode ? 'Реванш' : 'Новая игра';
+  roomColors = { p1: null, p2: null };
+  if (state && Array.isArray(state.players)) {
+    for (const player of state.players) {
+      if (player && (player.id === 'p1' || player.id === 'p2')) {
+        roomColors[player.id] = player.color || null;
+      }
+    }
+  }
+  setLobbyOpen(false);
+  // Ступень F3: новая партия — память тумана для этой комнаты/игрока сбрасывается.
+  updateFog({ reset: true });
+  // Ступень J1: понятная строка журнала вместо дампа state.
+  const firstTurn = turnName(state && state.currentPlayerId);
+  const modeNote = vsAiMode ? ' (против ИИ)' : '';
+  if (payload.restarted) {
+    log(`Реванш: новая партия${modeNote}, первый ход — ${firstTurn}`, undefined, 'event');
+  } else {
+    log(`Партия началась${modeNote}: вы — ${myPlayerId}, первый ход — ${firstTurn}`, undefined, 'event');
+  }
+  renderAll();
+});
+
+// Ступень A: состояние после переподключения. Рендерим сразу, без анимации и без
+// animation_complete: сервер уже не ждёт ack от вернувшегося клиента.
+socket.on('state_sync', (payload) => {
+  if (!payload || !payload.state) return;
+  cancelActiveAnimation();
+  hideBanner();
+  prevState = null;
+  lastActionId = null;
+  cameraFree = false; // H3: после реконнекта камера снова следует за героем
+  state = payload.state;
+  // Ступень F3: после F5/реконнекта память тумана восстанавливается из sessionStorage.
+  updateFog({ load: true });
+  // Ступень J1: человеческая строка журнала.
+  log(
+    payload.state.phase === 'gameOver'
+      ? 'Состояние восстановлено: игра окончена'
+      : `Состояние восстановлено: ход — ${turnName(payload.state.currentPlayerId)}`,
+    undefined,
+    'event'
+  );
+  renderAll();
+});
+
+socket.on('state_update', (payload) => {
+  // prevState — только снимок для diff; state не мутируется.
+  const oldState = prevState = state ? cloneSnapshot(state) : null;
+  cameraFree = false; // H3: новое состояние — камера возвращается к своему герою
+  state = payload.state;
+  lastActionId = payload.actionId;
+  // Ступень F3: новая позиция героя/захваченные шахты расширяют обзор и память тумана.
+  updateFog();
+
+  // Ступень J1: в журнал — человеческие фразы вместо сырого JSON (сам state не печатаем).
+  const nextTurn = turnName(payload.state.currentPlayerId);
+  const botActions = Array.isArray(payload.botActions) ? payload.botActions : [];
+  if (botActions.length > 0) {
+    log(`Ход ИИ: ${actionsPhrase(botActions)} · теперь ходит ${nextTurn}`, undefined, 'event');
+  } else {
+    log(`Ход: ${actionPhrase(payload.lastAction)} · теперь ходит ${nextTurn}`, undefined, 'event');
+  }
+  if (payload.finalBattle && Array.isArray(payload.finalBattle.actions)) {
+    log(`Финальный удар: ${actionsPhrase(payload.finalBattle.actions)}`, undefined, 'event');
+  }
+
+  // Ступень E (E3): финальный удар боя (победа над нейтралом). Сервер прислал снимок боя
+  // после завершающего действия (finalBattle) — сначала играем удар/каст/смерть в окне боя,
+  // затем обычный переход state_update (карта, баннер победы, проезд героя на тайл монстра).
+  const oldBattle = oldState && oldState.battle ? oldState.battle : null;
+  if (payload.finalBattle && payload.finalBattle.battle && oldBattle) {
+    const finalState = payload.state;
+    state = { ...finalState, phase: 'battle', battle: payload.finalBattle.battle };
+    const started = playFinalBlow(oldBattle, payload.finalBattle, payload.actionId, () => {
+      state = finalState;
+      const nextAnim = beginAnimation();
+      animateStateUpdate(nextAnim, oldState, payload);
+    });
+    if (started) return;
+    state = finalState;
+  }
+
+  const anim = beginAnimation();
+  animateStateUpdate(anim, oldState, payload);
+});
+
+// Сервер в этом шаге старт боя присылает как state_update (phase: "battle").
+// Обработчик оставлен на случай, если battle_started начнёт эмититься.
+socket.on('battle_started', (payload) => {
+  if (!state || !payload || !payload.battle) return;
+  state = { ...state, battle: payload.battle };
+  log('Начался бой', undefined, 'event');
+  renderAll();
+});
+
+socket.on('battle_update', (payload) => {
+  if (!state) return;
+
+  const oldState = prevState = cloneSnapshot(state);
+  const prevBattle = oldState ? oldState.battle : null;
+
+  lastBattle = payload.battle;
+  state = { ...state, battle: payload.battle };
+  lastActionId = payload.actionId;
+
+  // Ступень J1: человеческая строка боя (раунд + что произошло).
+  const battleActions = Array.isArray(payload.actions) ? payload.actions : [];
+  log(
+    `Бой, раунд ${payload.battle.round}: ${actionsPhrase(battleActions) || 'без изменений'}`,
+    undefined,
+    'event'
+  );
+
+  const anim = beginAnimation();
+  animateBattleUpdate(anim, prevBattle, payload);
+});
+
+socket.on('game_over', (payload) => {
+  const oldBattle = state && state.battle ? cloneSnapshot(state.battle) : null;
+  cancelActiveAnimation();
+  gameOver = true;
+  spellMode = null;
+
+  // Ступень D: сервер присылает финальное состояние и winnerId (p1 | p2 | neutral)
+  const finalState = payload && payload.state ? payload.state : null;
+  const finalBattle = payload && payload.finalBattle ? payload.finalBattle : null;
+  const winnerId = payload ? payload.winnerId : null;
+  const iWon =
+    winnerId === myPlayerId ||
+    (winnerId === 'neutral' && Boolean(finalState) && finalState.currentPlayerId !== myPlayerId);
+
+  // Ступень J1: человеческий итог партии; финальный удар — отдельной строкой.
+  let overText = 'Игра окончена';
+  if (iWon) overText = 'Игра окончена: победа!';
+  else if (winnerId === 'neutral') overText = 'Игра окончена: поражение от монстров';
+  else if (winnerId) overText = 'Игра окончена: победа соперника';
+  log(overText, undefined, 'event');
+  const finalActions = finalBattle && Array.isArray(finalBattle.actions) ? finalBattle.actions : [];
+  if (finalActions.length > 0) {
+    log(`Финальный удар: ${actionsPhrase(finalActions)}`, undefined, 'event');
+  }
+
+  // Оверлей победы/поражения — после анимации финального удара (или сразу, если её нет).
+  const showResult = () => {
+    if (finalState) {
+      state = finalState;
+      prevState = null;
+      lastBattle = state.battle || null;
+      cameraFree = false;
+    }
+    // Ступень F3: gameOver — туман снимается полностью для обоих игроков.
+    updateFog();
+    if (gameOverTextEl) {
+      gameOverTextEl.textContent = iWon ? 'Игра окончена: победа!' : 'Игра окончена: поражение';
+    }
+    gameOverEl.style.display = '';
+    if (iWon) {
+      playSfx('win');
+      showBanner('Победа!', 'win');
+    } else {
+      playSfx('lose');
+      showBanner('Поражение', 'lose');
+    }
+    if (state) {
+      renderAll();
+    } else {
+      renderStatus();
+      renderHeroPanel();
+    }
+  };
+
+  // Ступень E (E3): финальный удар PvP/поражения — играем удар и смерть в окне боя,
+  // затем закрываем бой и показываем оверлей. Без finalBattle (старый сервер или гибель
+  // героя на старте боя, когда снимка боя на клиенте ещё нет) — сразу оверлей, как раньше.
+  if (finalState && finalBattle && finalBattle.battle && oldBattle) {
+    const actionId = Number.isInteger(finalState.actionSeq) ? finalState.actionSeq : lastActionId;
+    state = { ...finalState, phase: 'battle', battle: finalBattle.battle };
+    lastBattle = state.battle;
+    if (playFinalBlow(oldBattle, finalBattle, actionId, showResult)) return;
+  }
+
+  showResult();
+});
+
+socket.on('action_rejected', (payload) => {
+  playSfx('reject');
+  const reason = payload && payload.reason ? payload.reason : 'unknown';
+  // Ступень J1: в журнал и тост — человеческий текст; технический код остаётся в консоли.
+  const message = rejectMessage(reason, { phase: state && state.phase });
+  log(message, undefined, 'reject');
+  showToast(message);
+  console.log('[reject]', reason);
+  // Ступень G4: отказы лобби показываем подсказкой рядом с палитрой.
+  if (!lobbyOpen) return;
+  pendingColor = null;
+  if (reason === 'color_taken') {
+    setLobbyHint('Этот цвет уже занят соперником — выберите другой.');
+  } else if (reason === 'room_already_started' || reason === 'room_full') {
+    // H3: код комнаты остаётся в поле, ?room= убираем из адреса, сообщение не перетирается.
+    const rejectedRoom = roomId || normalizeRoomCode(lobbyCodeInput ? lobbyCodeInput.value : '');
+    const message = roomRejectedMessage(reason, rejectedRoom);
+    roomId = '';
+    joinedRoomId = '';
+    if (lobbyCodeInput && rejectedRoom) lobbyCodeInput.value = rejectedRoom;
+    updateRoomLabel();
+    renderLobby();
+    showLobbyRejection(
+      message || (reason === 'room_full' ? 'Комната заполнена.' : 'Партия в этой комнате уже идёт.')
+    );
+    clearRoomQuery();
+  } else if (reason === 'roomId is required') {
+    setLobbyHint('Введите код комнаты.');
+  } else {
+    setLobbyHint(message);
+  }
+  renderLobbyPalette();
+});
+
+socket.on('disconnect', (reason) => {
+  joinedRoomId = '';
+  console.log('[socket] disconnected', reason);
+  log('Соединение с сервером потеряно');
+});
+
+// ---------------------------------------------------------------------------
+// Ступень C: инициализация звука, hover и dev-хука
+// ---------------------------------------------------------------------------
+
+updateSoundButton();
+if (soundToggleBtn) {
+  soundToggleBtn.addEventListener('click', () => {
+    unlockAudio();
+    const next = !isSfxEnabled();
+    setSfxEnabled(next);
+    updateSoundButton();
+    if (next) playSfx('click');
+  });
+}
+
+// Autoplay policy: AudioContext можно создать только после жеста пользователя
+document.addEventListener('pointerdown', () => unlockAudio(), true);
+document.addEventListener('keydown', () => unlockAudio(), true);
+
+window.tbsDebug = {
+  get sfxLog() {
+    return getSfxLog();
+  },
+  clearSfxLog,
+  get hover() {
+    return hoverFx;
+  },
+  get reducedMotion() {
+    return reducedMotion;
+  },
+  get decor() {
+    return decorFx;
+  },
+  get idleRunning() {
+    return idleRafId !== null;
+  },
+  get idleFrames() {
+    return idleFrames;
+  },
+  get isAnimating() {
+    return isAnimating;
+  },
+  get spellMode() {
+    return spellMode;
+  },
+  get turnQueue() {
+    return state && state.battle ? computeTurnQueue(state.battle).map((u) => u.id) : null;
+  },
+  // Ступень F3: сводка тумана и состояние клетки для живого смоука.
+  get fog() {
+    return fogSummary();
+  },
+  fogAt(x, y) {
+    return fogView ? fogCellName(cellFog(fogView, x, y)) : null;
+  },
+  // Ступень G4: состояние лобби (комната, ожидание, цвета) для живого смоука.
+  get lobby() {
+    return { roomId, open: lobbyOpen, waiting: lobbyWaiting, colors: roomColors, pendingColor, vsAi: vsAiMode };
+  },
+  // Ступень G3: масштабы буферов канв (буфер / логический размер) для живого смоука.
+  get canvasScale() {
+    return canvasScaleSummary();
+  },
+  // H3: камера окна карты (мировые px) и режим свободного обзора для живого смоука.
+  get camera() {
+    return { x: camera.x, y: camera.y, free: cameraFree, dragging: Boolean(mapDrag && mapDrag.moved) };
+  },
+  // Ступень J1: текст тоста с ошибкой (null — тост скрыт) для живого смоука.
+  get toast() {
+    return toastEl && !toastEl.hidden ? toastEl.textContent : null;
+  },
+  // Ступень J2: окно правил открыто? (для живого смоука)
+  get rulesOpen() {
+    return isRulesOpen();
+  },
+};
+
+
+// Ступень G4: стартовый экран лобби (без ?room=... — форма, с ?room=... — блок ожидания).
+setLobbyOpen(true);
+if (roomId) showLobbyHint(`Комната ${roomId}: ожидание соперника…`);
+
+// Ступень G3: буферы канв под DPR и подписка на ресайз/смену DPR (до первой отрисовки).
+syncCanvasBuffers();
+watchCanvasScale();
+renderStatus();
+renderHeroPanel();

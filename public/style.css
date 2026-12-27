@@ -1,0 +1,1536 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: #1b1f1a;
+  color: #e8e4d8;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 16px;
+  background: #2a2f26;
+  border-bottom: 1px solid #3d4436;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+}
+
+.topbar h1 {
+  margin: 0;
+  font-size: 18px;
+  letter-spacing: 0.2px;
+}
+
+#room-label {
+  font-size: 13px;
+  color: #a9b39b;
+}
+
+main {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 1100px;
+  margin: 0 auto;
+}
+
+.panel {
+  background: #232820;
+  border: 1px solid #3d4436;
+  border-radius: 10px;
+  padding: 12px 14px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+}
+
+.panel h2 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  color: #c9d3b8;
+}
+
+/* Карта приключений и поле боя */
+
+#map-canvas,
+#battle-canvas {
+  display: block;
+  cursor: pointer;
+  border: 1px solid #3d4436;
+  border-radius: 8px;
+  width: 100%;
+  max-width: 1024px;
+  height: auto;
+  background: #1b1f1a;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* H3: карту можно тащить мышью/пальцем (камера), поэтому отключаем нативный скролл жестом */
+#map-canvas {
+  touch-action: none;
+  cursor: grab;
+}
+
+.battle-controls {
+  margin-top: 12px;
+}
+
+/* Сообщение об окончании игры */
+
+#game-over {
+  padding: 10px 14px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #ffd866;
+  background: #3a2a2a;
+  border: 1px solid #7a4a4a;
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+
+/* Панель статуса */
+
+.status-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.status-header h2 {
+  margin: 0;
+}
+
+.turn-badge {
+  display: inline-block;
+  padding: 2px 11px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.5;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  white-space: nowrap;
+  transition: background-color 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.turn-badge--mine {
+  color: #eaffea;
+  background: #2f6b3a;
+  border-color: #5bb36c;
+  box-shadow: 0 0 10px rgba(91, 179, 108, 0.28);
+}
+
+.turn-badge--other {
+  color: #c3c9bc;
+  background: #3a3f38;
+  border-color: #555d50;
+}
+
+.status-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 6px 16px;
+  margin-bottom: 12px;
+  font-size: 15px;
+}
+
+.status-grid span {
+  color: #ffd866;
+  font-weight: 600;
+}
+
+#end-turn,
+#wait-btn,
+#build-barracks,
+#recruit-pikeman {
+  min-height: 36px;
+  padding: 8px 18px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1b1f1a;
+  background: #c9d3b8;
+  border: 1px solid #8f9c7c;
+  border-radius: 7px;
+  box-shadow: 0 2px 0 #7f8c6d;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.12s, box-shadow 0.08s, transform 0.06s;
+}
+
+#end-turn:hover:not(:disabled),
+#wait-btn:hover:not(:disabled),
+#build-barracks:hover:not(:disabled),
+#recruit-pikeman:hover:not(:disabled) {
+  background: #e3ecd2;
+}
+
+#end-turn:active:not(:disabled),
+#wait-btn:active:not(:disabled),
+#build-barracks:active:not(:disabled),
+#recruit-pikeman:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 #7f8c6d;
+}
+
+#end-turn:focus-visible,
+#wait-btn:focus-visible,
+#build-barracks:focus-visible,
+#recruit-pikeman:focus-visible {
+  outline: 2px solid #ffd866;
+  outline-offset: 2px;
+}
+
+#end-turn:disabled,
+#wait-btn:disabled,
+#build-barracks:disabled,
+#recruit-pikeman:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  box-shadow: none;
+  transform: none;
+}
+
+/* Городские действия (в панели статуса) */
+
+.town-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+/* Лог событий */
+
+#log {
+  padding: 8px 10px;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #d7dfcf;
+  background: #171b16;
+  border: 1px solid #30362c;
+  border-radius: 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 280px;
+  overflow-y: auto;
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+#log > div {
+  padding: 2px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.045);
+}
+
+#log > div:last-child {
+  border-bottom: none;
+}
+
+/* Адаптив: на узких экранах (телефоны) панель и canvas занимают всю ширину */
+@media (max-width: 700px) {
+  main {
+    max-width: 100%;
+  }
+
+  #map-canvas,
+  #battle-canvas {
+    max-width: 100%;
+  }
+}
+
+/* ========================= Ступень C: звук, эффекты, полировка ========================= */
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+#sound-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  font-size: 16px;
+  line-height: 1;
+  color: #e8e4d8;
+  background: #343b30;
+  border: 1px solid #4a5342;
+  border-radius: 8px;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.12s, transform 0.06s;
+}
+
+#sound-toggle:hover {
+  background: #414a3c;
+}
+
+#sound-toggle:active {
+  transform: translateY(1px);
+}
+
+#sound-toggle:focus-visible {
+  outline: 2px solid #ffd866;
+  outline-offset: 2px;
+}
+
+/* Пульс плашки хода при смене игрока */
+@keyframes turn-badge-pulse {
+  0% {
+    transform: scale(1);
+  }
+  35% {
+    transform: scale(1.14);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.turn-badge--pulse {
+  animation: turn-badge-pulse 0.65s ease-out;
+}
+
+/* Подсветка изменившихся цифр статуса (золото, шахты) */
+@keyframes flash-up {
+  0% {
+    color: #a8ffb0;
+    text-shadow: 0 0 10px rgba(120, 255, 140, 0.85);
+  }
+  100% {
+    color: #ffd866;
+    text-shadow: none;
+  }
+}
+
+.flash-up {
+  animation: flash-up 0.7s ease-out;
+}
+
+/* Строки лога */
+#log > div.log-row--event {
+  color: #b9c9a8;
+}
+
+#log > div.log-row--reject {
+  color: #ff9d8a;
+  font-weight: 600;
+}
+
+/* Баннер боя/победы/поражения (DOM-оверлей, не влияет на animationLock) */
+.battle-banner {
+  position: fixed;
+  left: 50%;
+  top: 42%;
+  transform: translate(-50%, -50%);
+  z-index: 100;
+  padding: 14px 32px;
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  color: #ffd866;
+  background: rgba(27, 31, 26, 0.92);
+  border: 2px solid #ffd866;
+  border-radius: 14px;
+  box-shadow: 0 6px 26px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  animation: banner-pop 0.25s ease-out;
+}
+
+.battle-banner--win {
+  color: #b6ffbe;
+  border-color: #6fd07f;
+}
+
+.battle-banner--lose {
+  color: #ff9d8a;
+  border-color: #c85c4a;
+}
+
+@keyframes banner-pop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.82);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+/* Доступность: при prefers-reduced-motion отключаем тряску/пульсации на уровне CSS */
+@media (prefers-reduced-motion: reduce) {
+  .turn-badge--pulse,
+  .flash-up,
+  .battle-banner {
+    animation: none;
+  }
+}
+
+/* ========================= Ступень D: очередь хода, магия, стрелки ========================= */
+
+#recruit-archer,
+#spell-btn,
+#defend-btn,
+#heal-btn {
+  min-height: 36px;
+  padding: 8px 18px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1b1f1a;
+  background: #c9d3b8;
+  border: 1px solid #8f9c7c;
+  border-radius: 7px;
+  box-shadow: 0 2px 0 #7f8c6d;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.12s, box-shadow 0.08s, transform 0.06s;
+}
+
+#recruit-archer:hover:not(:disabled),
+#spell-btn:hover:not(:disabled),
+#heal-btn:hover:not(:disabled),
+#defend-btn:hover:not(:disabled) {
+  background: #e3ecd2;
+}
+
+#recruit-archer:active:not(:disabled),
+#spell-btn:active:not(:disabled),
+#heal-btn:active:not(:disabled),
+#defend-btn:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 #7f8c6d;
+}
+
+#recruit-archer:focus-visible,
+#spell-btn:focus-visible,
+#heal-btn:focus-visible,
+#defend-btn:focus-visible {
+  outline: 2px solid #ffd866;
+  outline-offset: 2px;
+}
+
+#recruit-archer:disabled,
+#spell-btn:disabled,
+#heal-btn:disabled,
+#defend-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  box-shadow: none;
+  transform: none;
+}
+
+.spell-btn--active {
+  background: #ffd866;
+  border-color: #b98a24;
+  box-shadow: 0 0 12px rgba(255, 216, 102, 0.45);
+}
+
+/* Ступень E5: лечение подсвечивается зелёным, чтобы не путать с файрболом */
+#heal-btn.spell-btn--active {
+  background: #a8e6a0;
+  border-color: #4f8f47;
+  box-shadow: 0 0 12px rgba(140, 232, 130, 0.45);
+}
+
+/* Ступень G2: кнопка «Оборона» — стальной оттенок, чтобы не путать с заклинаниями */
+#defend-btn {
+  background: #bdd2e8;
+  border-color: #7d95b4;
+  box-shadow: 0 2px 0 #6d85a4;
+}
+
+#defend-btn:hover:not(:disabled) {
+  background: #d8e6f6;
+}
+
+/* Ступень E5: текущая мана в панели боя */
+.battle-mana {
+  align-self: center;
+  padding: 3px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #9fd8ff;
+  background: #22303a;
+  border: 1px solid #3f5a6b;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+/* Ступень G3: подпись маны и её полоска в панели боя */
+.battle-mana-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.battle-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Полоса очереди хода в бою (ступень D) */
+.battle-order {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+
+.order-round {
+  padding: 2px 10px;
+  font-weight: 700;
+  color: #ffd866;
+  background: #2a2f26;
+  border: 1px solid #4a5342;
+  border-radius: 999px;
+}
+
+.order-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px 2px 4px;
+  border: 1px solid #4a5342;
+  border-radius: 999px;
+  background: #2a2f26;
+  color: #c3c9bc;
+  white-space: nowrap;
+}
+
+/* Ступень F2: мини-иконка юнита в чипе очереди хода */
+.order-icon {
+  display: block;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border-radius: 5px;
+}
+
+.order-chip-label {
+  line-height: 1.2;
+}
+
+.order-chip--p1 {
+  border-color: #4a7fd6;
+  color: #bcd2f5;
+}
+
+.order-chip--p2 {
+  border-color: #d64a4a;
+  color: #f5bcbc;
+}
+
+.order-chip--p1 {
+  border-color: #4a7fd6;
+  color: #bcd2f5;
+}
+
+.order-chip--p2 {
+  border-color: #d64a4a;
+  color: #f5bcbc;
+}
+
+.order-chip--neutral {
+  border-color: #8a4a8a;
+  color: #e3b9e3;
+}
+
+.order-chip--current {
+  background: #3b4433;
+  color: #ffffff;
+  font-weight: 700;
+  box-shadow: 0 0 8px rgba(255, 246, 190, 0.35);
+}
+
+/* ========================= Ступень F: панель героя и миникарта ========================= */
+
+.hero-panel {
+  padding: 12px 14px;
+}
+
+.hero-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.hero-header h2 {
+  margin: 0;
+}
+
+.hero-owner {
+  display: inline-block;
+  padding: 2px 11px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.5;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.hero-owner--p1 {
+  color: #dbe8ff;
+  background: #27457a;
+  border-color: #4a7fd6;
+}
+
+.hero-owner--p2 {
+  color: #ffe1e1;
+  background: #7a2b2b;
+  border-color: #d64a4a;
+}
+
+.hero-owner--none {
+  color: #c3c9bc;
+  background: #3a3f38;
+  border-color: #555d50;
+}
+
+.hero-layout {
+  display: grid;
+  grid-template-columns: auto minmax(180px, 1fr) auto;
+  gap: 14px;
+  align-items: start;
+}
+
+.hero-portrait {
+  display: block;
+  width: 96px;
+  height: 96px;
+  border-radius: 10px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  user-select: none;
+}
+
+.hero-info {
+  min-width: 0;
+}
+
+.hero-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-bottom: 10px;
+  font-size: 14px;
+  color: #c9d3b8;
+}
+
+.hero-stat span {
+  color: #ffd866;
+  font-weight: 600;
+}
+
+.hero-stat .hero-income {
+  color: #a8e6a0;
+}
+
+/* H2: уровень героя и бонус к атаке/защите его юнитов в бою */
+.hero-stat .hero-bonus {
+  color: #a8e6a0;
+}
+
+/* Ступень G3: полоски HP/маны героя и стеков (доля от максимума) */
+.hero-vitals {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+
+.stat-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #c9d3b8;
+}
+
+.stat-bar-label {
+  flex: none;
+  width: 38px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  color: #a9b39b;
+}
+
+.stat-bar-track {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 60px;
+  height: 10px;
+  border-radius: 999px;
+  background: #1b211a;
+  border: 1px solid #30362c;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+
+.stat-bar-track--inline {
+  flex: none;
+  width: 90px;
+  height: 8px;
+}
+
+.stat-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  transition: width 160ms ease-out;
+}
+
+.stat-bar-fill--high {
+  background: #5fd35f;
+}
+
+.stat-bar-fill--mid {
+  background: #ffd866;
+}
+
+.stat-bar-fill--low {
+  background: #ff5a4a;
+}
+
+.stat-bar-fill--mana {
+  background: #5aa9ff;
+}
+
+.stat-bar-text {
+  flex: none;
+  min-width: 46px;
+  text-align: right;
+  font-weight: 600;
+  color: #e8e4d8;
+  white-space: nowrap;
+}
+
+/* Ступень G3: полоска HP стека в списке армии (только в бою) */
+.army-item {
+  display: flex;
+  flex-direction: column;
+}
+
+.army-hp {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 1px;
+}
+
+.army-hp .stat-bar-track {
+  min-width: 50px;
+  height: 6px;
+}
+
+.army-hp-text {
+  flex: none;
+  font-size: 11px;
+  color: #a9b39b;
+  white-space: nowrap;
+}
+
+.hero-army-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.hero-army-title {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  color: #c9d3b8;
+}
+
+.hero-army-total {
+  font-size: 12px;
+  color: #a9b39b;
+}
+
+.hero-army {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 10px;
+  background: #1b211a;
+  border: 1px solid #30362c;
+  border-radius: 8px;
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.3);
+  font-size: 13px;
+}
+
+.army-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.army-row:last-child {
+  border-bottom: none;
+}
+
+.army-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: #e8e4d8;
+}
+
+/* Ступень F2: мини-иконка стека в панели героя */
+.army-icon {
+  display: block;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border-radius: 4px;
+}
+
+.army-count {
+  color: #ffd866;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.army-empty {
+  padding: 2px 0;
+  color: #8f9a83;
+  font-style: italic;
+}
+
+.army-note {
+  margin-left: 6px;
+  padding: 1px 7px;
+  font-size: 11px;
+  font-style: normal;
+  color: #ffd0a0;
+  background: #3a2f22;
+  border: 1px solid #6b5436;
+  border-radius: 999px;
+}
+
+.minimap-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+}
+
+.minimap-canvas {
+  display: block;
+  width: 192px;
+  height: 144px;
+  max-width: 100%;
+  border: 1px solid #3d4436;
+  border-radius: 8px;
+  background: #14180f;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+}
+
+.minimap-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 9px;
+  max-width: 192px;
+  font-size: 11px;
+  color: #a9b39b;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.legend-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex: none;
+}
+
+.legend-dot--p1 {
+  background: #4a7fd6;
+  border-radius: 50%;
+}
+
+.legend-dot--p2 {
+  background: #d64a4a;
+  border-radius: 50%;
+}
+
+.legend-dot--mine {
+  background: #7f8487;
+  box-shadow: inset -2px 0 0 #ffd866;
+}
+
+.legend-dot--town {
+  background: #e2d2a8;
+}
+
+.legend-dot--monster {
+  background: #c8463f;
+  border-radius: 50%;
+}
+
+/* H2: сундук на миникарте */
+.legend-dot--chest {
+  background: #b07a34;
+  box-shadow: inset 0 0 0 2px #ffd866;
+}
+
+/* H2: панель выбора награды открытого сундука (золото или уровень героя) */
+.reward-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: #1b211a;
+  border: 1px solid #6b5436;
+  border-radius: 8px;
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+.reward-text {
+  font-size: 13px;
+  font-weight: 600;
+  color: #ffd866;
+}
+
+.reward-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 700px) {
+  .hero-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .minimap-box {
+    align-items: flex-start;
+  }
+
+  .minimap-legend {
+    max-width: none;
+  }
+}
+
+
+/* ---------------------------------------------------------------------------
+   Ступень G4: стартовое лобби (код комнаты, ссылка-приглашение, цвет знамени)
+   --------------------------------------------------------------------------- */
+
+/* Пока открыт экран лобби — игровые панели скрыты (класс ставит client.js). */
+body.lobby-open #map-panel,
+body.lobby-open #battle-panel,
+body.lobby-open #hero-panel,
+body.lobby-open #status-panel,
+body.lobby-open #log-panel {
+  display: none;
+}
+
+.lobby-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lobby-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.lobby-label {
+  font-size: 13px;
+  color: #a9b39b;
+}
+
+.lobby-input {
+  min-width: 180px;
+  padding: 6px 10px;
+  font-size: 14px;
+  color: #e8e4d8;
+  background: #1b1f1a;
+  border: 1px solid #3d4436;
+  border-radius: 6px;
+}
+
+.lobby-input:focus {
+  outline: 2px solid #7f9c5a;
+  outline-offset: 1px;
+}
+
+.lobby-input--link {
+  flex: 1 1 260px;
+  min-width: 220px;
+  color: #c9d3b8;
+}
+
+.lobby-invite-label {
+  font-size: 13px;
+  color: #c9d3b8;
+}
+
+.lobby-colors {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.color-palette {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.color-swatch {
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #f2f6ea;
+  border: 2px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.color-swatch[data-color="blue"] { background: #2c4f8f; }
+.color-swatch[data-color="red"] { background: #8f2c2c; }
+.color-swatch[data-color="green"] { background: #256b3b; }
+.color-swatch[data-color="gold"] { background: #866614; }
+
+.color-swatch:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+
+.color-swatch.is-selected {
+  border-color: #ffd866;
+  box-shadow: 0 0 0 2px rgba(255, 216, 102, 0.35);
+}
+
+.color-swatch:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.lobby-hint {
+  font-size: 13px;
+  color: #a9b39b;
+}
+
+/* Ступень I3: кнопка «Играть против ИИ» — одиночная партия с ботом p2 */
+#lobby-vs-ai,
+.lobby-vs-ai {
+  padding: 6px 14px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1b1f1a;
+  background: #ffd866;
+  border: 1px solid #b8942f;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+#lobby-vs-ai:hover,
+.lobby-vs-ai:hover {
+  background: #ffe590;
+}
+
+/* ========================= Ступень J1: понятные сообщения об ошибках ========================= */
+
+/* Тост в верхней части экрана с человеческим текстом ошибки (исчезает через 2.5 с) */
+.toast {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translate(-50%, -8px);
+  z-index: 200;
+  max-width: min(92vw, 560px);
+  padding: 10px 18px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #fff3ea;
+  background: #8f2c2c;
+  border: 1px solid #c24a3a;
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease-out, transform 0.18s ease-out;
+}
+
+.toast--visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.toast[hidden] {
+  display: none;
+}
+
+/* Кнопки «умных» подсказок: курсор подсказывает, что причина в title */
+button[title]:disabled {
+  cursor: not-allowed;
+}
+
+/* ========================= Ступень J2: встроенный экран правил ========================= */
+
+#rules-btn {
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #e8e4d8;
+  background: #343b30;
+  border: 1px solid #4a5342;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background-color 0.12s, transform 0.06s;
+}
+
+#rules-btn:hover {
+  background: #414a3c;
+}
+
+#rules-btn:active {
+  transform: translateY(1px);
+}
+
+#rules-btn:focus-visible {
+  outline: 2px solid #ffd866;
+  outline-offset: 2px;
+}
+
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.modal[hidden] {
+  display: none;
+}
+
+.modal-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(10, 12, 9, 0.72);
+}
+
+.modal-card {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  width: min(760px, 100%);
+  max-height: 86vh;
+  background: #232820;
+  border: 1px solid #4a5342;
+  border-radius: 12px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+}
+
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid #3d4436;
+}
+
+.modal-head h2 {
+  margin: 0;
+  font-size: 18px;
+  color: #ffd866;
+}
+
+#rules-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  font-size: 20px;
+  line-height: 1;
+  color: #e8e4d8;
+  background: #343b30;
+  border: 1px solid #4a5342;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+#rules-close:hover {
+  background: #414a3c;
+}
+
+#rules-close:focus-visible {
+  outline: 2px solid #ffd866;
+  outline-offset: 2px;
+}
+
+.modal-body {
+  padding: 12px 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  border-top: 1px solid #3d4436;
+}
+
+.modal-hint {
+  font-size: 12px;
+  color: #a9b39b;
+}
+
+#rules-ok {
+  padding: 6px 14px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1b1f1a;
+  background: #ffd866;
+  border: 1px solid #b8942f;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+#rules-ok:hover {
+  background: #ffe590;
+}
+
+.rules-section h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+  color: #c9d3b8;
+}
+
+.rules-list {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #d7dfcf;
+}
+
+.rules-text {
+  margin: 0 0 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #d7dfcf;
+}
+
+.rules-table {
+  width: 100%;
+  margin-bottom: 8px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.rules-table th,
+.rules-table td {
+  padding: 4px 8px;
+  text-align: center;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.rules-table th {
+  font-size: 12px;
+  font-weight: 600;
+  color: #a9b39b;
+}
+
+.rules-table td:first-child,
+.rules-table th:first-child {
+  text-align: left;
+}
+
+.rules-table tbody tr:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+/* ========================= Ступень J3: раскладка «всё на одном экране» ========================= */
+
+/* Колонки-обёртки: на узких экранах (< 960px) это обычный вертикальный стек. */
+.scene-column,
+.side-column {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* Кнопки действий под сценой (перенесены из панели статуса без смены id/классов). */
+.action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+#action-bar #end-turn {
+  margin-top: 0;
+}
+
+/* В лобби и в бою панель городских кнопок не нужна. */
+body.lobby-open #scene-column,
+body.lobby-open #side-column,
+body.lobby-open #action-bar {
+  display: none;
+}
+
+body.battle-phase #action-bar {
+  display: none;
+}
+
+@media (min-width: 960px) {
+  :root {
+    /* Запас по высоте под шапку, заголовок сцены и панель кнопок в 2 ряда:
+       канва = 4:3 и не выше (100vh − --scene-chrome), жёсткий предел — 100vh − 160px. */
+    --scene-chrome: 190px;
+  }
+
+  html,
+  body {
+    height: 100%;
+  }
+
+  /* Страница не скроллится целиком: всё помещается в один экран (100vh). */
+  body {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .topbar {
+    flex: 0 0 auto;
+    padding: 4px 16px;
+  }
+
+  .topbar h1 {
+    font-size: 16px;
+  }
+
+  #sound-toggle {
+    width: 30px;
+    height: 30px;
+    font-size: 14px;
+  }
+
+  #rules-btn {
+    padding: 5px 10px;
+    font-size: 12px;
+  }
+
+  main {
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+    max-width: 1220px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 340px;
+    grid-template-rows: auto minmax(0, 1fr);
+    align-items: stretch;
+    gap: 6px 12px;
+    padding: 8px 16px;
+    overflow: hidden;
+  }
+
+  #game-over,
+  #lobby {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+
+  #lobby {
+    width: 100%;
+    max-width: 760px;
+    margin: 0 auto;
+    align-self: start;
+  }
+
+  /* Левая колонка: активная сцена, под ней — панель награды и кнопки действий. */
+  .scene-column {
+    grid-column: 1;
+    grid-row: 2;
+    min-height: 0;
+    gap: 6px;
+  }
+
+  /* Правая колонка 340px: герой, статус и компактный журнал с внутренней прокруткой. */
+  .side-column {
+    grid-column: 2;
+    grid-row: 2;
+    min-height: 0;
+    gap: 6px;
+    overflow-y: auto;
+  }
+
+  #map-panel,
+  #battle-panel,
+  #action-bar {
+    flex: 0 0 auto;
+  }
+
+  .panel {
+    padding: 8px 10px;
+  }
+
+  .panel h2 {
+    margin: 0 0 4px;
+    font-size: 15px;
+  }
+
+  /* Карта и поле боя: сохраняют 4:3 и не выше, чем остаётся на экране под кнопки. */
+  #map-canvas,
+  #battle-canvas {
+    width: min(100%, calc((100vh - var(--scene-chrome)) * 4 / 3));
+    max-width: 100%;
+    height: auto;
+    max-height: calc(100vh - 160px);
+    aspect-ratio: 4 / 3;
+    margin: 0 auto;
+  }
+
+  .action-bar {
+    padding: 5px 8px;
+    gap: 6px;
+  }
+
+  /* Селекторы с #action-bar перебивают id-правила кнопок (font-size/padding/min-height). */
+  #action-bar #end-turn,
+  #action-bar .town-controls button {
+    min-height: 28px;
+    padding: 3px 9px;
+    font-size: 12px;
+  }
+
+  .town-controls {
+    margin-top: 0;
+    gap: 6px;
+  }
+
+  /* 5 кнопок города — ровно две строки (3 + 2), чтобы высота панели была предсказуемой. */
+  #action-bar .town-controls {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    flex: 1 1 420px;
+    min-width: 0;
+  }
+
+  /* Компактная панель героя в узкой правой колонке: портрет + статы, ниже миникарта. */
+  .hero-layout {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .minimap-box {
+    grid-column: 1 / -1;
+    align-items: center;
+  }
+
+  .minimap-canvas {
+    width: 168px;
+    height: 126px;
+  }
+
+  .minimap-legend {
+    max-width: none;
+  }
+
+  .status-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3px 12px;
+    margin-bottom: 0;
+    font-size: 14px;
+  }
+
+  .battle-order {
+    gap: 4px;
+    margin-bottom: 4px;
+  }
+
+  .battle-controls {
+    margin-top: 6px;
+  }
+
+  .status-header {
+    margin-bottom: 4px;
+  }
+
+  /* Журнал: 3–4 строки с внутренней прокруткой, чтобы не растягивать колонку. */
+  #log-panel #log {
+    max-height: 96px;
+  }
+}
+
+
+
+/* Кнопка «Новая игра» на экране победы/поражения */
+#game-over {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+#restart-btn {
+  padding: 6px 14px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1b1f1a;
+  background: #ffd866;
+  border: 1px solid #b8942f;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+#restart-btn:hover {
+  background: #ffe590;
+}

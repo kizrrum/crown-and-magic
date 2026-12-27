@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Crown &amp; Magic</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- Ступень J1: тост с человеческим текстом ошибки (исчезает через 2.5 секунды) -->
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <header class="topbar">
+    <h1>Crown &amp; Magic</h1>
+    <div class="topbar-right">
+      <!-- Ступень J2: экран правил доступен и в лобби, и во время партии (шапка всегда видна) -->
+      <button id="rules-btn" type="button" title="Правила игры">Правила</button>
+      <button id="sound-toggle" type="button" aria-pressed="true" title="Звук вкл/выкл">🔊</button>
+      <span id="room-label">комната: —</span>
+    </div>
+  </header>
+
+  <main>
+    <div id="game-over" style="display:none">
+      <span id="game-over-text"></span>
+      <button id="restart-btn" type="button">Новая игра</button>
+    </div>
+    <div id="battle-banner" class="battle-banner" style="display:none"></div>
+
+    <section id="lobby" class="panel lobby-panel" aria-label="Лобби">
+      <h2>Crown &amp; Magic — лобби</h2>
+      <div id="lobby-form" class="lobby-row">
+        <label class="lobby-label" for="lobby-room-code">Код комнаты</label>
+        <input id="lobby-room-code" class="lobby-input" type="text" maxlength="24" placeholder="например cm-4821" autocomplete="off" spellcheck="false" />
+        <button id="lobby-create" type="button">Создать комнату</button>
+        <button id="lobby-join" type="button">Войти</button>
+        <!-- Ступень I3: одиночная партия против бота p2 (комната создаётся и стартует сразу) -->
+        <button id="lobby-vs-ai" type="button" class="lobby-vs-ai">Играть против ИИ</button>
+      </div>
+      <div id="lobby-waiting" class="lobby-row" style="display:none">
+        <span class="lobby-invite-label">Код комнаты: <strong id="lobby-room-code-label">—</strong></span>
+        <input id="lobby-invite-link" class="lobby-input lobby-input--link" type="text" readonly value="" aria-label="Ссылка-приглашение" />
+        <button id="lobby-copy-invite" type="button">Скопировать ссылку-приглашение</button>
+      </div>
+      <div class="lobby-colors">
+        <span class="lobby-label">Цвет знамени</span>
+        <div id="lobby-palette" class="color-palette" role="group" aria-label="Цвет знамени">
+          <button class="color-swatch" type="button" data-color="blue" aria-pressed="false">Синий</button>
+          <button class="color-swatch" type="button" data-color="red" aria-pressed="false">Красный</button>
+          <button class="color-swatch" type="button" data-color="green" aria-pressed="false">Зелёный</button>
+          <button class="color-swatch" type="button" data-color="gold" aria-pressed="false">Золотой</button>
+        </div>
+      </div>
+      <div id="lobby-hint" class="lobby-hint">Выберите цвет знамени и создайте комнату или войдите по коду.</div>
+    </section>
+
+
+    <!-- Ступень J3: левая колонка — активная сцена и кнопки действий под ней -->
+    <div id="scene-column" class="scene-column">
+    <section id="map-panel" class="panel">
+      <h2>Карта приключений</h2>
+      <canvas id="map-canvas" width="512" height="384"></canvas>
+      <!-- H2: выбор награды открытого сундука (золото или уровень героя) -->
+      <div id="reward-panel" class="reward-panel" style="display:none" role="dialog" aria-label="Награда сундука">
+        <span id="reward-text" class="reward-text">Сундук с сокровищами! Выберите награду:</span>
+        <div class="reward-controls">
+          <button id="reward-gold" type="button">Золото (+300)</button>
+          <button id="reward-level" type="button">Опыт (+1 уровень)</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="battle-panel" class="panel" style="display:none">
+      <h2>Бой</h2>
+      <div id="battle-order" class="battle-order"></div>
+      <canvas id="battle-canvas" width="512" height="384"></canvas>
+      <div class="battle-controls">
+        <button id="wait-btn" type="button">Ждать</button>
+        <button id="defend-btn" type="button">Оборона (+2)</button>
+        <button id="spell-btn" type="button">Огненный шар (3)</button>
+        <button id="heal-btn" type="button">Лечение (2)</button>
+        <span class="battle-mana-wrap">
+          <span id="battle-mana" class="battle-mana">Мана: —</span>
+          <!-- Ступень G3: полоска маны в бою -->
+          <span id="battle-mana-bar" class="stat-bar-track stat-bar-track--inline" role="progressbar" aria-label="Мана в бою" aria-valuemin="0" aria-valuemax="9" aria-valuenow="0">
+            <span id="battle-mana-fill" class="stat-bar-fill stat-bar-fill--mana" style="width: 0%"></span>
+          </span>
+        </span>
+      </div>
+    </section>
+
+      <!-- Ступень J3: кнопки действий прямо под сценой (левая колонка) -->
+      <div id="action-bar" class="action-bar panel">
+        <button id="end-turn" type="button">Завершить ход</button>
+        <div class="town-controls">
+          <button id="build-barracks" type="button">Построить казарму (-200)</button>
+          <button id="recruit-pikeman" type="button">Нанять пикинёра (-50)</button>
+          <button id="recruit-archer" type="button">Нанять стрелка (-100)</button>
+          <!-- J1: подписи #recruit-cavalry и #recruit-mage выставляет client.js (applyRussianLabels):
+               их английский текст в разметке закреплён старым test/new_units.test.js -->
+          <button id="recruit-cavalry" type="button">Recruit cavalry (-150)</button>
+          <button id="recruit-mage" type="button">Recruit mage (-200)</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Ступень J3: правая колонка 340px — герой, статус и компактный журнал -->
+    <aside id="side-column" class="side-column">
+    <section id="hero-panel" class="panel hero-panel" aria-label="Панель героя">
+      <div class="hero-header">
+        <h2>Герой</h2>
+        <span id="hero-owner" class="hero-owner hero-owner--none">—</span>
+      </div>
+      <div class="hero-layout">
+        <canvas id="hero-portrait" class="hero-portrait" width="96" height="96" aria-label="Портрет героя"></canvas>
+        <div class="hero-info">
+          <div class="hero-stats">
+            <div class="hero-stat">Золото: <span id="hero-gold">—</span></div>
+            <div class="hero-stat">Шахт: <span id="hero-mines">—</span></div>
+            <div class="hero-stat">Доход: <span id="hero-income" class="hero-income">—</span></div>
+            <div class="hero-stat">Шаги: <span id="hero-move-points">—</span></div>
+            <!-- H2: уровень героя и его бонус к атаке/защите юнитов в бою -->
+            <div class="hero-stat">Уровень: <span id="hero-level">—</span></div>
+            <div class="hero-stat">Бонус: <span id="hero-level-bonus" class="hero-bonus">—</span></div>
+          </div>
+          <!-- Ступень G3: полоски HP и маны героя (заливка — доля от максимума) -->
+          <div class="hero-vitals">
+            <div class="stat-bar">
+              <span class="stat-bar-label">HP</span>
+              <span id="hero-hp-bar" class="stat-bar-track" role="progressbar" aria-label="Здоровье героя" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                <span id="hero-hp-fill" class="stat-bar-fill stat-bar-fill--high" style="width: 0%"></span>
+              </span>
+              <span id="hero-hp-text" class="stat-bar-text">—</span>
+            </div>
+            <div class="stat-bar">
+              <span class="stat-bar-label">Мана</span>
+              <span id="hero-mana-bar" class="stat-bar-track" role="progressbar" aria-label="Мана героя" aria-valuemin="0" aria-valuemax="9" aria-valuenow="0">
+                <span id="hero-mana-fill" class="stat-bar-fill stat-bar-fill--mana" style="width: 0%"></span>
+              </span>
+              <span id="hero-mana-text" class="stat-bar-text">—</span>
+            </div>
+          </div>
+          <div class="hero-army-head">
+            <span class="hero-army-title">Армия</span>
+            <span id="hero-army-total" class="hero-army-total"></span>
+          </div>
+          <div id="hero-army" class="hero-army"><div class="army-empty">—</div></div>
+        </div>
+        <div class="minimap-box">
+          <canvas id="minimap-canvas" class="minimap-canvas" width="192" height="144" aria-label="Миникарта 24×18"></canvas>
+          <div class="minimap-legend" aria-hidden="true">
+            <span class="legend-item"><span class="legend-dot legend-dot--p1"></span>p1</span>
+            <span class="legend-item"><span class="legend-dot legend-dot--p2"></span>p2</span>
+            <span class="legend-item"><span class="legend-dot legend-dot--mine"></span>Шахта</span>
+            <span class="legend-item"><span class="legend-dot legend-dot--town"></span>Город</span>
+            <span class="legend-item"><span class="legend-dot legend-dot--monster"></span>Монстр</span>
+            <span class="legend-item"><span class="legend-dot legend-dot--chest"></span>Сундук</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="status-panel" class="panel">
+      <div class="status-header">
+        <h2>Статус</h2>
+        <span id="turn-badge" class="turn-badge turn-badge--other">Ожидание</span>
+      </div>
+      <div class="status-grid">
+        <div>Ты: <span id="you">—</span></div>
+        <div>Ход: <span id="turn">—</span></div>
+        <div>Золото: <span id="gold">—</span></div>
+        <div>Герой: <span id="hero">—</span></div>
+        <div>Владеет шахт: <span id="mines">—</span></div>
+        <div>Казарма: <span id="barracks">—</span></div>
+        <div>Ходов сделано: <span id="seq">—</span></div>
+        <div>Мана: <span id="mana">—</span></div>
+      </div>
+    </section>
+
+    <section id="log-panel" class="panel">
+      <h2>События</h2>
+      <div id="log"></div>
+    </section>
+    </aside>
+  </main>
+
+  <!-- Ступень J2: встроенный экран правил (кнопка «Правила» в шапке; закрывается ×, фоном и Esc) -->
+  <div id="rules-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="rules-title" hidden>
+    <div class="modal-backdrop" data-rules-close></div>
+    <div class="modal-card" role="document">
+      <div class="modal-head">
+        <h2 id="rules-title">Правила Crown &amp; Magic</h2>
+        <button id="rules-close" type="button" aria-label="Закрыть правила" title="Закрыть">×</button>
+      </div>
+      <div class="modal-body">
+        <section class="rules-section" id="rules-goal">
+          <h3>Цель игры и карта</h3>
+          <ul class="rules-list">
+            <li><b>Цель:</b> разбить армию соперника в бою. Если твоя армия погибла — партия проиграна.</li>
+            <li><b>Карта 24×18 клеток</b> (на экране окно 16×12): камера следует за героем, её можно тащить мышью, а клик по миникарте переносит камеру.</li>
+            <li><b>Туман войны:</b> видно вокруг героя (4 клетки), своих шахт (2) и своего города (3).</li>
+            <li><b>Шаги:</b> 8 очков за ход; один клик — не дальше 5 клеток, каждая пройденная клетка тратит 1 очко. Лес непроходим.</li>
+            <li><b>Шахта:</b> встань героем — она становится твоей и приносит +100 золота в конце каждого твоего хода.</li>
+            <li><b>Сундук:</b> на выбор +300 золота или +1 уровень героя (каждый уровень выше первого даёт +1 к атаке и защите твоих солдат в будущих боях).</li>
+          </ul>
+        </section>
+
+        <section class="rules-section" id="rules-town">
+          <h3>Город и найм</h3>
+          <p class="rules-text">Казарма стоит <b>200 золота</b> (одна на игрока). Без казармы нанимать нельзя; найм — в любой момент своего хода на карте, пока хватает золота.</p>
+          <table class="rules-table" id="rules-units">
+            <thead>
+              <tr><th>Юнит</th><th>Цена</th><th>Здоровье</th><th>Урон</th><th>Атака</th><th>Защита</th><th>Скорость</th><th>Дальность</th></tr>
+            </thead>
+            <tbody>
+              <tr id="rules-unit-pikeman"><td>Пикинёр</td><td>50</td><td>5</td><td>5</td><td>5</td><td>5</td><td>3</td><td>1</td></tr>
+              <tr id="rules-unit-archer"><td>Стрелок</td><td>100</td><td>4</td><td>5</td><td>6</td><td>3</td><td>3</td><td>3</td></tr>
+              <tr id="rules-unit-cavalry"><td>Кавалерия</td><td>150</td><td>8</td><td>6</td><td>6</td><td>5</td><td>5</td><td>1</td></tr>
+              <tr id="rules-unit-mage"><td>Маг</td><td>200</td><td>4</td><td>6</td><td>6</td><td>3</td><td>3</td><td>4</td></tr>
+              <tr id="rules-unit-goblin"><td>Гоблин (монстр)</td><td>—</td><td>3</td><td>3</td><td>4</td><td>2</td><td>3</td><td>1</td></tr>
+            </tbody>
+          </table>
+          <p class="rules-text">Здоровье — запас прочности одного существа; урон — базовая сила удара; скорость — на сколько клеток отряд ходит за действие; дальность — с какого расстояния бьёт.</p>
+        </section>
+        <section class="rules-section" id="rules-battle">
+          <h3>Тактический бой</h3>
+          <ul class="rules-list">
+            <li>Поле 8×6. Отряды ходят по очереди инициативы: кавалерия (9) → стрелок (8) → маг (7) → пикинёр (6) → гоблин (4). При равной инициативе первым ходит нападающий.</li>
+            <li>Один отряд за раунд делает одно действие: переместиться, атаковать, применить заклинание, встать в оборону или подождать.</li>
+            <li><b>Ответный удар:</b> выживший отряд 1 раз за раунд бесплатно отвечает на ближнюю атаку.</li>
+            <li><b>Стрелок вплотную:</b> если рядом враг, стрелок бьёт только вплотную (дальность 1) и вполсилы. Маг не блокируется и бьёт в полную силу.</li>
+            <li><b>Оборона (+2):</b> +2 к защите отряда до конца раунда.</li>
+            <li><b>Огненный шар (3 маны):</b> отнимает 3 существа у любого вражеского отряда.</li>
+            <li><b>Лечение (2 маны):</b> добавляет 2 существа своему отряду, но не больше, чем было у него в начале боя.</li>
+            <li>Мана: 9 в начале партии и максимум 9; +2 за завершение хода на карте. Остаток после боя переносится на карту.</li>
+            <li>Победа в бою: у врага не осталось отрядов. Над монстром — возврат на карту и ход продолжается; в PvP — партия окончена.</li>
+          </ul>
+        </section>
+      </div>
+      <div class="modal-foot">
+        <span class="modal-hint">Полные правила простым языком — в файле rules.md. Закрыть: ×, клик по фону или Esc.</span>
+        <button id="rules-ok" type="button" data-rules-close>Понятно</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script type="module" src="client.js"></script>
+</body>
+</html>

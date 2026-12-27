@@ -1,0 +1,856 @@
+// Чистая логика игры: только plain objects, без Socket.IO, без I/O, без классов.
+// createInitialState(roomId), applyAction(state, playerId, action) — end_turn, move_hero,
+// build_barracks, recruit_pikeman, recruit_archer (ступень D); заход на монстра или на героя
+// соперника стартует бой; finishBattle(state, battle, result) — завершение боя и победа в партии.
+// Ступень D: PvP-бой по move_hero на тайл героя соперника, нейтралы-стрелки и авто-ход
+// нейтралов в начале боя, победа в партии — только гибель героя.
+// Ступень E5: мана героя живёт на карте (hero.mana) — бой стартует с неё (createBattle),
+// остаток возвращается после боя (finishBattle), а end_turn восстанавливает +2 (не выше START_MANA).
+// Шаг G1.1: очки перемещения героя (hero.movePoints, MAX_MOVE_POINTS = 8 на ход; MOVE_RANGE = 5
+// на один переход) списываются за дистанцию любого успешного move_hero и сбрасываются в end_turn.
+// Шаг G1.2: цвета игроков (players[].color: blue | red | green | gold) и действие choose_color
+// с проверкой занятости цвета соперником; старые снапшоты без color трактуются как blue/red.
+// Шаг H2: сундуки сокровищ (object 'chest') — при наезде героя сундук открывается и ждёт выбора
+// приза (state.pendingReward, действие choose_chest_reward: 'gold' +300 золота | 'level' +1 уровень
+// героя). Пока приз не выбран, прочие действия отклоняются причиной reward_pending.
+// Уровень героя (hero.level, старт 1) даёт +1 к атаке и +1 к защите его юнитов в бою (server/battle.js).
+// Шаг H3: большая карта 24×18 (432 тайла), симметричные старты (1,1)/(22,16) и города (1,0)/(22,17),
+// дополнительные шахты, сундуки и смешанные отряды (включая кавалерию и магов H1).
+
+const battleLogic = require('./battle');
+
+const MAP_WIDTH = 24;
+const MAP_HEIGHT = 18;
+
+const P1_START = { x: 1, y: 1 };
+const P2_START = { x: 22, y: 16 };
+const P1_TOWN = { x: 1, y: 0 };
+const P2_TOWN = { x: 22, y: 17 };
+const START_GOLD = 500;
+const START_PIKEMEN = 10;
+const START_HP = 100;
+const MINE_INCOME = 100; // gold за каждую захваченную шахту в начале хода игрока
+const MOVE_RANGE = 5;    // максимальное расстояние одного хода героя по манхэттену
+const MAX_MOVE_POINTS = 8; // запас очков перемещения героя на один ход (восстанавливается в end_turn)
+const BARRACKS_COST = 200;         // стоимость постройки казармы (build_barracks)
+const RECRUIT_PIKEMAN_COST = 50;   // стоимость найма одного пикинёра (recruit_pikeman)
+const RECRUIT_ARCHER_COST = 100;   // ступень D: стоимость найма одного стрелка (recruit_archer)
+const RECRUIT_CAVALRY_COST = 150;  // H1: стоимость найма одного кавалериста (recruit_cavalry)
+const RECRUIT_MAGE_COST = 200;     // H1: стоимость найма одного мага (recruit_mage)
+const START_MANA = battleLogic.START_MANA; // ступень E5: максимум маны героя (9)
+const MANA_REGEN = 2;              // ступень E5: +2 маны герою за завершение хода (end_turn)
+// Шаг G1.2: палитра цветов игроков и значения по умолчанию (для старых снапшотов без color).
+const PLAYER_COLORS = ['blue', 'red', 'green', 'gold'];
+const DEFAULT_PLAYER_COLORS = { p1: 'blue', p2: 'red' };
+// H2: сундуки сокровищ и уровень героя.
+const START_HERO_LEVEL = 1;       // стартовый уровень героя (hero.level)
+const CHEST_GOLD_REWARD = 300;    // награда сундука золотом (choose_chest_reward reward: 'gold')
+const CHEST_LEVEL_REWARD = 1;     // награда сундука опытом: +1 уровень героя (reward: 'level')
+const CHEST_REWARD_OPTIONS = ['gold', 'level'];
+
+// H3: большая карта 24×18 — всё зеркально относительно центра (x, y) → (23 - x, 17 - y).
+// Непроходимые тайлы (terrain: forest), 4 зеркальные пары.
+const FOREST_TILES = [
+  { x: 3, y: 3 },
+  { x: 20, y: 14 },
+  { x: 7, y: 6 },
+  { x: 16, y: 11 },
+  { x: 4, y: 7 },
+  { x: 19, y: 10 },
+  { x: 10, y: 11 },
+  { x: 13, y: 6 },
+];
+
+// Захватываемые шахты (object: mine) — 3 зеркальные пары.
+const MINE_TILES = [
+  { x: 3, y: 4 },   // рядом со стартом p1
+  { x: 20, y: 13 }, // рядом со стартом p2
+  { x: 8, y: 2 },   // дальняя шахта p1
+  { x: 15, y: 15 }, // дальняя шахта p2
+  { x: 12, y: 7 },  // центральная шахта (северо-запад)
+  { x: 11, y: 10 }, // центральная шахта (юго-восток)
+];
+
+// H2/H3: сундуки сокровищ (object: chest) — 2 зеркальные пары.
+const CHEST_TILES = [
+  { x: 5, y: 5 },   // сундук на стороне p1
+  { x: 18, y: 12 }, // зеркальный сундук на стороне p2
+  { x: 10, y: 5 },  // центральный сундук (северо-запад)
+  { x: 13, y: 12 }, // центральный сундук (юго-восток)
+];
+
+// Нейтральные монстры (object: monster), ступень D:
+//   { x, y, type, count }  — одиночный монстр: type — тип юнита (goblin | archer);
+//   { x, y, stacks: [...] } — смешанный отряд (ступень E6): несколько стеков на одном тайле.
+const MONSTER_TILES = [
+  { x: 4, y: 2, type: 'goblin', count: 3 },   // рядом со стартом p1
+  { x: 19, y: 15, type: 'goblin', count: 3 }, // рядом со стартом p2
+  { x: 7, y: 4, type: 'archer', count: 2 },   // центральный: стрелки (ступень D)
+  { x: 16, y: 13, type: 'archer', count: 2 }, // зеркальный стрелок p2-стороны
+  { x: 11, y: 9, type: 'goblin', count: 3 },  // одиночный гоблин у центра
+  { x: 12, y: 8, type: 'goblin', count: 3 },  // зеркальный одиночный гоблин
+  // ступень E6: сильные смешанные отряды в центре карты и на новых шахтах
+  {
+    x: 8,
+    y: 3,
+    stacks: [
+      { type: 'goblin', count: 5 },
+      { type: 'archer', count: 2 },
+    ],
+  }, // охрана шахты (8,2): гоблины + стрелки
+  {
+    x: 15,
+    y: 14,
+    stacks: [
+      { type: 'goblin', count: 5 },
+      { type: 'archer', count: 2 },
+    ],
+  }, // охрана шахты (15,15)
+  {
+    x: 8,
+    y: 5,
+    stacks: [
+      { type: 'goblin', count: 3 },
+      { type: 'goblin', count: 3 },
+      { type: 'archer', count: 2 },
+    ],
+  }, // стража центрального прохода: два отряда гоблинов + стрелки
+  {
+    x: 15,
+    y: 12,
+    stacks: [
+      { type: 'goblin', count: 3 },
+      { type: 'goblin', count: 3 },
+      { type: 'archer', count: 2 },
+    ],
+  }, // стража прохода p2-стороны (зеркало (8,5))
+  // H3: новые смешанные отряды с юнитами H1 (кавалерия + маг), зеркальная пара
+  {
+    x: 17,
+    y: 8,
+    stacks: [
+      { type: 'goblin', count: 4 },
+      { type: 'cavalry', count: 2 },
+      { type: 'mage', count: 1 },
+    ],
+  },
+  {
+    x: 6,
+    y: 9,
+    stacks: [
+      { type: 'goblin', count: 4 },
+      { type: 'cavalry', count: 2 },
+      { type: 'mage', count: 1 },
+    ],
+  },
+];
+
+/**
+ * Начальное состояние игры для комнаты.
+ * Возвращает новый plain-объект ровно по схеме GameState.
+ * socketId здесь пустые: реальные socket.id проставляет rooms.js при старте игры.
+ *
+ * @param {string} roomId
+ * @returns {object} GameState
+ */
+function createInitialState(roomId) {
+  const tiles = [];
+  for (let y = 0; y < MAP_HEIGHT; y++) {
+    for (let x = 0; x < MAP_WIDTH; x++) {
+      tiles.push({
+        x,
+        y,
+        terrain: 'grass',
+        object: null,
+        owner: null,
+        monster: null,
+      });
+    }
+  }
+
+  // Внутренний помощник: индекс тайла = y * width + x. В state не попадает.
+  const tileAt = (x, y) => tiles[y * MAP_WIDTH + x];
+
+  for (const pos of FOREST_TILES) {
+    tileAt(pos.x, pos.y).terrain = 'forest';
+  }
+
+  for (const pos of MINE_TILES) {
+    tileAt(pos.x, pos.y).object = 'mine';
+  }
+
+  // H2: сундуки — object 'chest' без владельца и охраны
+  for (const pos of CHEST_TILES) {
+    tileAt(pos.x, pos.y).object = 'chest';
+  }
+
+  for (const m of MONSTER_TILES) {
+    const tile = tileAt(m.x, m.y);
+    tile.object = 'monster';
+    // Ступень E6: одиночный монстр остаётся в формате { type, count } (обратная совместимость
+    // со старыми тестами и снапшотами), смешанный отряд — { stacks: [{ type, count }, ...] }.
+    tile.monster = Array.isArray(m.stacks)
+      ? { stacks: m.stacks.map((s) => ({ type: s.type, count: s.count })) }
+      : { type: m.type, count: m.count };
+  }
+
+  tileAt(P1_TOWN.x, P1_TOWN.y).object = 'town';
+  tileAt(P2_TOWN.x, P2_TOWN.y).object = 'town';
+
+  return {
+    roomId,
+    phase: 'adventure',
+    currentPlayerId: 'p1',
+    actionSeq: 0,
+    players: [
+      {
+        id: 'p1',
+        socketId: '',
+        color: DEFAULT_PLAYER_COLORS.p1,
+        gold: START_GOLD,
+        hero: {
+          pos: { x: P1_START.x, y: P1_START.y },
+          army: [{ type: 'pikeman', count: START_PIKEMEN }],
+          hp: START_HP,
+          mana: START_MANA,
+          movePoints: MAX_MOVE_POINTS,
+          level: START_HERO_LEVEL, // H2: уровень героя (старт 1)
+        },
+        townPos: { x: P1_TOWN.x, y: P1_TOWN.y },
+        hasBarracks: false,
+      },
+      {
+        id: 'p2',
+        socketId: '',
+        color: DEFAULT_PLAYER_COLORS.p2,
+        gold: START_GOLD,
+        hero: {
+          pos: { x: P2_START.x, y: P2_START.y },
+          army: [{ type: 'pikeman', count: START_PIKEMEN }],
+          hp: START_HP,
+          mana: START_MANA,
+          movePoints: MAX_MOVE_POINTS,
+          level: START_HERO_LEVEL, // H2: уровень героя (старт 1)
+        },
+        townPos: { x: P2_TOWN.x, y: P2_TOWN.y },
+        hasBarracks: false,
+      },
+    ],
+    map: {
+      width: MAP_WIDTH,
+      height: MAP_HEIGHT,
+      tiles,
+    },
+    battle: null,
+    // H2: невыбранный приз открытого сундука { type: 'chest', playerId, tileIndex,
+    // options: ['gold', 'level'], gold, levels } или null
+    pendingReward: null,
+  };
+}
+
+/**
+ * Применение действия игрока к состоянию (чистая функция).
+ * Входной state НЕ мутируется: работаем с глубокой копией.
+ *
+ * @param {object} state - GameState
+ * @param {string} playerId - p1 | p2
+ * @param {object} action - Action
+ * @returns {{ ok: true, state: object } | { ok: false, reason: string }}
+ */
+function applyAction(state, playerId, action) {
+  // a) фаза
+  if (state.phase !== 'adventure') {
+    return { ok: false, reason: 'wrong_phase' };
+  }
+
+  // b) очередь хода
+  if (playerId !== state.currentPlayerId) {
+    return { ok: false, reason: 'not_your_turn' };
+  }
+
+  // c) форма действия
+  if (!action || typeof action !== 'object' || typeof action.type !== 'string' || action.type === '') {
+    return { ok: false, reason: 'bad_action' };
+  }
+
+  // H2: пока приз открытого сундука не выбран, прочие действия недоступны
+  if (state.pendingReward && action.type !== 'choose_chest_reward') {
+    return { ok: false, reason: 'reward_pending' };
+  }
+
+  // d) смена цвета героя на карте
+  if (action.type === 'choose_color') {
+    return applyChooseColor(state, action.color);
+  }
+
+  // d) end_turn
+  if (action.type === 'end_turn') {
+    return applyEndTurn(state);
+  }
+
+  // d) move_hero
+  if (action.type === 'move_hero') {
+    return applyMoveHero(state, action.to);
+  }
+
+  // e) постройка казармы и найм юнитов
+  if (action.type === 'build_barracks') {
+    return applyBuildBarracks(state);
+  }
+
+  if (action.type === 'recruit_pikeman') {
+    return applyRecruitPikeman(state);
+  }
+
+  if (action.type === 'recruit_archer') {
+    return applyRecruitArcher(state);
+  }
+
+  if (action.type === 'recruit_cavalry') {
+    return applyRecruitCavalry(state);
+  }
+
+  if (action.type === 'recruit_mage') {
+    return applyRecruitMage(state);
+  }
+
+  // H2: выбор приза открытого сундука (золото или уровень героя)
+  if (action.type === 'choose_chest_reward') {
+    return applyChooseChestReward(state, action.reward);
+  }
+
+  // f) всё остальное
+  return { ok: false, reason: 'unknown_action' };
+}
+
+// Эффективный цвет игрока: валидное поле color, иначе фолбэк blue/red для старых снапшотов.
+function effectivePlayerColor(player) {
+  if (PLAYER_COLORS.includes(player.color)) return player.color;
+  return DEFAULT_PLAYER_COLORS[player.id] || null;
+}
+
+/**
+ * Смена цвета игрока (внутренняя чистая функция, шаг G1.2).
+ * Порядок проверок: bad_action (нет/не строка/не из палитры) -> color_taken (цвет занят соперником).
+ * Свой текущий цвет выбрать можно; успешное действие всегда даёт копию state с actionSeq += 1.
+ * Очки движения и герой не меняются; входной state НЕ мутируется.
+ *
+ * @param {object} state
+ * @param {string} color - blue | red | green | gold
+ * @returns {{ ok: true, state: object } | { ok: false, reason: string }}
+ */
+function applyChooseColor(state, color) {
+  // a) имя цвета из палитры
+  if (typeof color !== 'string' || !PLAYER_COLORS.includes(color)) {
+    return { ok: false, reason: 'bad_action' };
+  }
+
+  const opponent = state.players.find((p) => p.id !== state.currentPlayerId);
+
+  // b) цвет не должен быть занят соперником (для старых снапшотов — его фолбэк)
+  if (opponent && effectivePlayerColor(opponent) === color) {
+    return { ok: false, reason: 'color_taken' };
+  }
+
+  // c) применяем на копии
+  const next = structuredClone(state);
+  const nextPlayer = next.players.find((p) => p.id === next.currentPlayerId);
+  nextPlayer.color = color;
+  next.actionSeq += 1;
+
+  return { ok: true, state: next };
+}
+
+/**
+ * Перемещение героя текущего игрока (внутренняя чистая функция).
+ * Порядок проверок: bad_action -> out_of_bounds -> impassable -> too_far ->
+ * not_enough_moves -> (тайл героя соперника: PvP-бой) -> (тайл монстра: бой с нейтралом) ->
+ * обычный ход.
+ * MOVE_RANGE ограничивает один ход, MAX_MOVE_POINTS — сумму ходов за ход игрока.
+ * Любой успешный ход (включая старт PvP-боя или боя с монстром) списывает distance
+ * из hero.movePoints на клонированном состоянии. Герой при старте боя остаётся на месте.
+ * Входной state НЕ мутируется.
+ *
+ * @param {object} state
+ * @param {{ x: number, y: number }} to
+ * @returns {{ ok: true, state: object } | { ok: false, reason: string }}
+ */
+function applyMoveHero(state, to) {
+  // a) координаты цели
+  if (!to || typeof to !== 'object' || !Number.isInteger(to.x) || !Number.isInteger(to.y)) {
+    return { ok: false, reason: 'bad_action' };
+  }
+
+  const { x, y } = to;
+  const width = state.map.width;
+  const height = state.map.height;
+
+  // b) границы карты
+  if (x < 0 || x >= width || y < 0 || y >= height) {
+    return { ok: false, reason: 'out_of_bounds' };
+  }
+
+  const tile = state.map.tiles[y * width + x];
+
+  // c) лес непроходим
+  if (tile.terrain === 'forest') {
+    return { ok: false, reason: 'impassable' };
+  }
+
+  const currentPlayerId = state.currentPlayerId;
+  const hero = state.players.find((p) => p.id === currentPlayerId).hero;
+  const otherPlayer = state.players.find((p) => p.id !== currentPlayerId);
+
+  // d) дальность одного хода по манхэттену
+  const distance = Math.abs(x - hero.pos.x) + Math.abs(y - hero.pos.y);
+  if (distance > MOVE_RANGE) {
+    return { ok: false, reason: 'too_far' };
+  }
+
+  // e) запас очков перемещения на ход (фолбэк для старых снапшотов — максимум)
+  const remaining = Number.isInteger(hero.movePoints)
+    ? Math.max(0, hero.movePoints)
+    : MAX_MOVE_POINTS;
+  if (distance > remaining) {
+    return { ok: false, reason: 'not_enough_moves' };
+  }
+
+  // f) успешный ход: клон и единое списание очков до ветвления
+  // (включая старт боя, в том числе при мгновенном finishBattle)
+  const next = structuredClone(state);
+  const nextPlayerId = next.currentPlayerId;
+  const nextHero = next.players.find((p) => p.id === nextPlayerId).hero;
+  nextHero.movePoints = remaining - distance;
+
+  // g) ступень D: тайл героя соперника — PvP-бой (атакует тот, кто пришёл на тайл)
+  if (tile.x === otherPlayer.hero.pos.x && tile.y === otherPlayer.hero.pos.y) {
+    next.phase = 'battle';
+    next.battle = battleLogic.createBattle(next, currentPlayerId, otherPlayer.id, null);
+    next.actionSeq += 1;
+
+    return { ok: true, state: next };
+  }
+
+  // h) монстр: стартуем бой; герой остаётся на месте
+  // (ступень E6: охрана тайла может быть смешанным отрядом — несколько нейтральных стеков)
+  if (tile.object === 'monster') {
+    const nextTile = next.map.tiles[y * next.map.width + x];
+    const monsterTileIndex = y * next.map.width + x;
+
+    next.phase = 'battle';
+    next.battle = battleLogic.createBattle(next, currentPlayerId, 'neutral', nextTile);
+    // Индекс тайла монстра: нужен finishBattle, чтобы убрать монстра после победы
+    next.battle.monsterTileIndex = monsterTileIndex;
+    next.actionSeq += 1;
+
+    // Нейтрал может ходить первым (стрелок: initiative 8) — отыгрываем его ходы сразу,
+    // чтобы бой начинался с хода игрока (или сразу закончился, если герой погиб).
+    const auto = battleLogic.autoPlayNeutral(next.battle);
+    if (!auto.ok) {
+      return { ok: false, reason: auto.reason };
+    }
+
+    if (auto.ended) {
+      return { ok: true, state: finishBattle(next, auto.battle, auto.ended) };
+    }
+
+    next.battle = auto.battle;
+    return { ok: true, state: next };
+  }
+
+  // i) обычное перемещение
+  const nextTile = next.map.tiles[y * next.map.width + x];
+
+  nextHero.pos = { x: nextTile.x, y: nextTile.y };
+  // Захват шахты: если уже владеет — ничего не меняется
+  if (nextTile.object === 'mine' && nextTile.owner !== nextPlayerId) {
+    nextTile.owner = nextPlayerId;
+  }
+
+  // H2: сундук — герой встаёт на тайл, сундук открывается (object = null) и ждёт выбора
+  // приза: state.pendingReward, действие choose_chest_reward ('gold' | 'level')
+  if (nextTile.object === 'chest') {
+    nextTile.object = null;
+    next.pendingReward = {
+      type: 'chest',
+      playerId: nextPlayerId,
+      tileIndex: y * next.map.width + x,
+      options: CHEST_REWARD_OPTIONS.slice(),
+      gold: CHEST_GOLD_REWARD,
+      levels: CHEST_LEVEL_REWARD,
+    };
+  }
+
+  next.actionSeq += 1;
+
+  return { ok: true, state: next };
+}
+
+/**
+ * Завершение хода (внутренняя функция, вызывается только с копией state).
+ * - доход +100 gold за каждую mine с owner === завершивший ход игрок;
+ * - ступень E5: мана героя +MANA_REGEN (2), но не выше START_MANA (9);
+ * - ступень G1.1: очки перемещения героя восстанавливаются до MAX_MOVE_POINTS (8);
+ * - currentPlayerId переходит к другому игроку;
+ * - actionSeq += 1.
+ *
+ * @param {object} state
+ * @returns {{ ok: true, state: object }}
+ */
+function applyEndTurn(state) {
+  const next = structuredClone(state);
+
+  const finishedPlayerId = next.currentPlayerId;
+  const finishedPlayer = next.players.find((p) => p.id === finishedPlayerId);
+  const nextPlayer = next.players.find((p) => p.id !== finishedPlayerId);
+
+  if (finishedPlayer) {
+    const ownedMines = next.map.tiles.filter(
+      (tile) => tile.object === 'mine' && tile.owner === finishedPlayerId
+    ).length;
+    finishedPlayer.gold += ownedMines * MINE_INCOME;
+
+    // Ступень E5: регенерация маны героя (+2, не выше START_MANA).
+    // Фолбэк для старых снапшотов без hero.mana — начинаем с максимума.
+    const hero = finishedPlayer.hero;
+    if (hero) {
+      // Фолбэк для старых снапшотов без hero.mana — начинаем с максимума.
+      const current = Number.isInteger(hero.mana) ? Math.max(0, hero.mana) : START_MANA;
+      hero.mana = Math.min(START_MANA, current + MANA_REGEN);
+      // Ступень G1.1: новый запас очков перемещения только завершившему ход герою.
+      hero.movePoints = MAX_MOVE_POINTS;
+    }
+  }
+
+  next.currentPlayerId = nextPlayer.id;
+  next.actionSeq += 1;
+
+  return { ok: true, state: next };
+}
+
+/**
+ * Постройка казармы (внутренняя чистая функция).
+ * Порядок проверок: already_built -> not_enough_gold.
+ * - hasBarracks === true -> already_built (независимо от gold);
+ * - gold < 200 -> not_enough_gold;
+ * - иначе на копии: gold -= 200, hasBarracks = true, actionSeq += 1.
+ * Проверки «герой в городе» нет: действие доступно в любой момент своего хода в adventure.
+ *
+ * @param {object} state
+ * @returns {{ ok: true, state: object } | { ok: false, reason: string }}
+ */
+function applyBuildBarracks(state) {
+  const player = state.players.find((p) => p.id === state.currentPlayerId);
+
+  // a) уже построена
+  if (player.hasBarracks === true) {
+    return { ok: false, reason: 'already_built' };
+  }
+
+  // b) не хватает золота
+  if (player.gold < BARRACKS_COST) {
+    return { ok: false, reason: 'not_enough_gold' };
+  }
+
+  // c) применяем на копии
+  const next = structuredClone(state);
+  const nextPlayer = next.players.find((p) => p.id === next.currentPlayerId);
+
+  nextPlayer.gold -= BARRACKS_COST;
+  nextPlayer.hasBarracks = true;
+  next.actionSeq += 1;
+
+  return { ok: true, state: next };
+}
+
+/**
+ * Найм одного пикинёра (внутренняя чистая функция).
+ * Порядок проверок: barracks_required -> not_enough_gold.
+ * - !hasBarracks -> barracks_required;
+ * - gold < 50 -> not_enough_gold;
+ * - иначе на копии: gold -= 50; в hero.army стек type === pikeman: если есть — count += 1,
+ *   если нет — push { type: pikeman, count: 1 }; actionSeq += 1.
+ * Проверки «герой в городе» нет: действие доступно в любой момент своего хода в adventure.
+ *
+ * @param {object} state
+ * @returns {{ ok: true, state: object } | { ok: false, reason: string }}
+ */
+function applyRecruitPikeman(state) {
+  const player = state.players.find((p) => p.id === state.currentPlayerId);
+
+  // a) сначала нужна казарма
+  if (!player.hasBarracks) {
+    return { ok: false, reason: 'barracks_required' };
+  }
+
+  // b) не хватает золота
+  if (player.gold < RECRUIT_PIKEMAN_COST) {
+    return { ok: false, reason: 'not_enough_gold' };
+  }
+
+  // c) применяем на копии
+  const next = structuredClone(state);
+  const nextPlayer = next.players.find((p) => p.id === next.currentPlayerId);
+
+  nextPlayer.gold -= RECRUIT_PIKEMAN_COST;
+
+  const pikemanStack = nextPlayer.hero.army.find((stack) => stack.type === 'pikeman');
+  if (pikemanStack) {
+    pikemanStack.count += 1;
+  } else {
+    nextPlayer.hero.army.push({ type: 'pikeman', count: 1 });
+  }
+
+  next.actionSeq += 1;
+
+  return { ok: true, state: next };
+}
+
+/**
+ * Найм одного стрелка (ступень D, внутренняя чистая функция).
+ * Порядок проверок: barracks_required -> not_enough_gold.
+ * - !hasBarracks -> barracks_required;
+ * - gold < 100 -> not_enough_gold;
+ * - иначе на копии: gold -= 100; в hero.army стек type === archer: если есть — count += 1,
+ *   если нет — push { type: archer, count: 1 }; actionSeq += 1.
+ * Проверки «герой в городе» нет: действие доступно в любой момент своего хода в adventure.
+ *
+ * @param {object} state
+ * @returns {{ ok: true, state: object } | { ok: false, reason: string }}
+ */
+function applyRecruitArcher(state) {
+  const player = state.players.find((p) => p.id === state.currentPlayerId);
+
+  // a) сначала нужна казарма
+  if (!player.hasBarracks) {
+    return { ok: false, reason: 'barracks_required' };
+  }
+
+  // b) не хватает золота
+  if (player.gold < RECRUIT_ARCHER_COST) {
+    return { ok: false, reason: 'not_enough_gold' };
+  }
+
+  // c) применяем на копии
+  const next = structuredClone(state);
+  const nextPlayer = next.players.find((p) => p.id === next.currentPlayerId);
+
+  nextPlayer.gold -= RECRUIT_ARCHER_COST;
+
+  const archerStack = nextPlayer.hero.army.find((stack) => stack.type === 'archer');
+  if (archerStack) {
+    archerStack.count += 1;
+  } else {
+    nextPlayer.hero.army.push({ type: 'archer', count: 1 });
+  }
+
+  next.actionSeq += 1;
+
+  return { ok: true, state: next };
+}
+
+// H1: общий найм одного юнита в армию героя (кавалерия, маг).
+// Порядок проверок тот же, что у pikeman/archer: barracks_required -> not_enough_gold.
+// Успех: gold -= cost; стек type в hero.army (count += 1 или новый { type, count: 1 }); actionSeq += 1.
+function applyRecruitUnit(state, type, cost) {
+  const player = state.players.find((p) => p.id === state.currentPlayerId);
+
+  // a) сначала нужна казарма
+  if (!player.hasBarracks) {
+    return { ok: false, reason: 'barracks_required' };
+  }
+
+  // b) не хватает золота
+  if (player.gold < cost) {
+    return { ok: false, reason: 'not_enough_gold' };
+  }
+
+  // c) применяем на копии
+  const next = structuredClone(state);
+  const nextPlayer = next.players.find((p) => p.id === next.currentPlayerId);
+
+  nextPlayer.gold -= cost;
+
+  const stack = nextPlayer.hero.army.find((item) => item.type === type);
+  if (stack) {
+    stack.count += 1;
+  } else {
+    nextPlayer.hero.army.push({ type, count: 1 });
+  }
+
+  next.actionSeq += 1;
+
+  return { ok: true, state: next };
+}
+
+// H1: найм одного кавалериста (recruit_cavalry) и одного мага (recruit_mage).
+function applyRecruitCavalry(state) {
+  return applyRecruitUnit(state, 'cavalry', RECRUIT_CAVALRY_COST);
+}
+
+function applyRecruitMage(state) {
+  return applyRecruitUnit(state, 'mage', RECRUIT_MAGE_COST);
+}
+
+/**
+ * H2: выбор приза открытого сундука (внутренняя чистая функция).
+ * Порядок проверок: bad_action (приз не 'gold' и не 'level') -> no_pending_reward
+ * (нет невыбранного приза у текущего игрока).
+ * - reward === 'gold': gold += CHEST_GOLD_REWARD (300);
+ * - reward === 'level': hero.level += CHEST_LEVEL_REWARD (1), золото не меняется;
+ * - pendingReward = null; actionSeq += 1; входной state НЕ мутируется.
+ *
+ * @param {object} state
+ * @param {string} reward - 'gold' | 'level'
+ * @returns {{ ok: true, state: object } | { ok: false, reason: string }}
+ */
+function applyChooseChestReward(state, reward) {
+  // a) приз из списка сундука
+  if (!CHEST_REWARD_OPTIONS.includes(reward)) {
+    return { ok: false, reason: 'bad_action' };
+  }
+
+  // b) приз должен ждать выбора именно у текущего игрока
+  if (!state.pendingReward || state.pendingReward.playerId !== state.currentPlayerId) {
+    return { ok: false, reason: 'no_pending_reward' };
+  }
+
+  // c) применяем на копии
+  const next = structuredClone(state);
+  const nextPlayer = next.players.find((p) => p.id === next.currentPlayerId);
+
+  if (reward === 'gold') {
+    nextPlayer.gold += CHEST_GOLD_REWARD;
+  } else {
+    // Фолбэк для старых снапшотов без hero.level — старт с первого уровня
+    const level =
+      Number.isInteger(nextPlayer.hero.level) && nextPlayer.hero.level >= 1
+        ? nextPlayer.hero.level
+        : START_HERO_LEVEL;
+    nextPlayer.hero.level = level + CHEST_LEVEL_REWARD;
+  }
+
+  next.pendingReward = null;
+  next.actionSeq += 1;
+
+  return { ok: true, state: next };
+}
+
+// Пересчёт hero.army игрока по живым юнитам его стороны в бою (внутренняя функция).
+// Порядок стеков сохраняется как в текущей армии; типы без живых юнитов удаляются.
+function syncArmy(player, battle) {
+  const army = [];
+  for (const stack of player.hero.army) {
+    const count = battle.units
+      .filter((u) => u.owner === player.id && u.type === stack.type)
+      .reduce((sum, u) => sum + u.count, 0);
+    if (count > 0) {
+      army.push({ type: stack.type, count });
+    }
+  }
+  player.hero.army = army;
+}
+
+// Ступень E5: остаток маны боя переносится на карту (hero.mana). Мана тратится
+// заклинаниями в бою и растёт на +2 за end_turn уже в фазе adventure.
+function syncMana(player, battle) {
+  if (!player || !player.hero || !battle || !battle.mana) return;
+  const mana = battle.mana[player.id];
+  if (Number.isInteger(mana)) {
+    player.hero.mana = Math.max(0, mana);
+  }
+}
+
+/**
+ * Завершение боя (чистая функция, вызывается server.js после ended от battle.applyBattleAction).
+ *
+ * attacker_wins против нейтрала (defenderId === neutral):
+ * - phase = adventure, battle = null;
+ * - монстр с тайла battle.monsterTileIndex удаляется (object = null, monster = null);
+ * - герой победителя занимает тайл монстра;
+ * - hero.army пересчитывается по живым юнитам победителя (count = сумма count по типу;
+ *   типы с нулём живых юнитов удаляются из army);
+ * - ступень E5: остаток маны боя переносится в hero.mana победителя (syncMana);
+ * - actionSeq += 1.
+ *
+ * Любой другой исход (ступень D: PvP — defenderId это игрок; defender_wins против нейтрала):
+ * - гибель героя = конец партии: phase = gameOver, battle = null, winnerId = победитель
+ *   (battle.attackerId | battle.defenderId | neutral), actionSeq += 1;
+ * - армии игроков, участвовавших в бою, пересчитываются по живым юнитам (у проигравшего — пустая),
+ *   мана боя переносится в hero.mana (ступень E5).
+ *
+ * @param {object} state - GameState в фазе battle
+ * @param {object} battle - итоговый BattleState
+ * @param {string} result - attacker_wins | defender_wins
+ * @returns {object} новый GameState
+ */
+function finishBattle(state, battle, result) {
+  const next = structuredClone(state);
+
+  if (result === 'attacker_wins' && battle.defenderId === 'neutral') {
+    const attacker = next.players.find((p) => p.id === battle.attackerId);
+    const tile = Number.isInteger(battle.monsterTileIndex)
+      ? next.map.tiles[battle.monsterTileIndex]
+      : null;
+
+    if (tile) {
+      tile.object = null;
+      tile.monster = null;
+    }
+
+    if (attacker && tile) {
+      attacker.hero.pos = { x: tile.x, y: tile.y };
+      syncArmy(attacker, battle);
+    }
+
+    // Ступень E5: мана, потраченная в бою, остаётся потраченной (не зависит от тайла)
+    if (attacker) syncMana(attacker, battle);
+
+    next.phase = 'adventure';
+    next.battle = null;
+    next.actionSeq += 1;
+    return next;
+  }
+
+  if (result === 'attacker_wins' || result === 'defender_wins') {
+    // Ступень D: герой проигравшей стороны погиб — партия завершена
+    const winnerId = result === 'attacker_wins' ? battle.attackerId : battle.defenderId;
+
+    for (const player of next.players) {
+      if (player.id === battle.attackerId || player.id === battle.defenderId) {
+        syncArmy(player, battle);
+        syncMana(player, battle);
+      }
+    }
+
+    next.phase = 'gameOver';
+    next.battle = null;
+    next.winnerId = winnerId;
+    next.actionSeq += 1;
+    return next;
+  }
+
+  return next;
+}
+
+module.exports = {
+  createInitialState,
+  applyAction,
+  finishBattle,
+  PLAYER_COLORS,
+  DEFAULT_PLAYER_COLORS,
+  // H2: сундуки и уровень героя (константы для тестов и клиентских подсказок)
+  START_HERO_LEVEL,
+  CHEST_GOLD_REWARD,
+  CHEST_LEVEL_REWARD,
+  CHEST_REWARD_OPTIONS,
+  // I2: константы правил карты для стратегического ИИ (server/ai.js) и тестов
+  MOVE_RANGE,
+  MAX_MOVE_POINTS,
+  BARRACKS_COST,
+  RECRUIT_PIKEMAN_COST,
+  RECRUIT_ARCHER_COST,
+  RECRUIT_CAVALRY_COST,
+  RECRUIT_MAGE_COST,
+  MINE_INCOME,
+};
