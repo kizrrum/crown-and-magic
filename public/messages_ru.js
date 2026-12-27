@@ -4,6 +4,12 @@
 // (lastAction / botActions / действия боя), подсказки для «умных» кнопок и русские подписи кнопок.
 // Коды причин — серверные (server/engine.js, server/battle.js, server/rooms.js, server/server.js),
 // поэтому в самом UI-тексте английских кодов нет.
+//
+// Ступень L1: тексты теперь берутся из общего словаря public/i18n.js по ключам
+// (ru — дословно прежние строки, en — английский перевод). Экспортируемые карты
+// REJECT_MESSAGES/ACTION_PHRASES/... остаются русскими константами для совместимости.
+
+import { t } from './i18n.js';
 
 // Все причины action_rejected → понятный русский текст.
 export const REJECT_MESSAGES = Object.freeze({
@@ -59,17 +65,19 @@ function own(map, key) {
 /**
  * Причина отказа сервера → человеческий текст (без английских кодов).
  * options.phase === 'battle' уточняет пару формулировок для боя.
+ * options.lang — явный язык (по умолчанию текущий язык i18n).
  * @param {string} reason - код причины из action_rejected
- * @param {{ phase?: string }} [options]
+ * @param {{ phase?: string, lang?: string }} [options]
  * @returns {string}
  */
 export function rejectMessage(reason, options = {}) {
   const phase = options && options.phase;
+  const lang = options && options.lang;
   if (phase === 'battle' && own(BATTLE_REJECT_MESSAGES, reason)) {
-    return BATTLE_REJECT_MESSAGES[reason];
+    return t('rejectBattle.' + reason, {}, lang);
   }
-  if (own(REJECT_MESSAGES, reason)) return REJECT_MESSAGES[reason];
-  return UNKNOWN_REJECT_MESSAGE;
+  if (own(REJECT_MESSAGES, reason)) return t('reject.' + reason, {}, lang);
+  return t('reject.unknown', {}, lang);
 }
 
 // Фразы для действий журнала (последнее действие хода, действия бота, бой).
@@ -99,50 +107,56 @@ const COLOR_NAMES_RU = Object.freeze({
 
 export const UNKNOWN_ACTION_PHRASE = 'Действие';
 
-function coordsText(point) {
-  if (!point || !Number.isInteger(point.x) || !Number.isInteger(point.y)) return '';
-  return ` на (${point.x},${point.y})`;
+function validCoords(point) {
+  return Boolean(point && Number.isInteger(point.x) && Number.isInteger(point.y));
 }
 
 /**
  * Действие (Action / BattleAction / действие бота) → человеческая фраза для журнала.
  * Мусор и неизвестные типы не ломают журнал: возвращается «Действие».
  * @param {object} action
+ * @param {{ lang?: string }} [options]
  * @returns {string}
  */
-export function actionPhrase(action) {
-  if (!action || typeof action !== 'object') return UNKNOWN_ACTION_PHRASE;
+export function actionPhrase(action, options = {}) {
+  const lang = options && options.lang;
+  if (!action || typeof action !== 'object') return t('action.unknown', {}, lang);
   const type = typeof action.type === 'string' ? action.type : '';
   switch (type) {
     case 'move_hero':
-      return `Герой идёт${coordsText(action.to)}`;
+      return validCoords(action.to)
+        ? t('action.moveHeroTo', { x: action.to.x, y: action.to.y }, lang)
+        : t('action.move_hero', {}, lang);
     case 'move':
-      return `Отряд идёт${coordsText(action.to)}`;
+      return validCoords(action.to)
+        ? t('action.moveTo', { x: action.to.x, y: action.to.y }, lang)
+        : t('action.move', {}, lang);
     case 'choose_chest_reward':
-      if (action.reward === 'level') return 'Награда за сундук: +1 уровень';
-      if (action.reward === 'gold') return 'Награда за сундук: +300 золота';
-      return 'Награда за сундук';
+      if (action.reward === 'level') return t('action.rewardLevel', {}, lang);
+      if (action.reward === 'gold') return t('action.rewardGold', {}, lang);
+      return t('action.reward', {}, lang);
     case 'choose_color':
       return own(COLOR_NAMES_RU, action.color)
-        ? `Выбран цвет: ${COLOR_NAMES_RU[action.color]}`
-        : 'Выбран цвет знамени';
+        ? t('action.colorChosen', { color: t('colorName.' + action.color, {}, lang) }, lang)
+        : t('action.choose_color', {}, lang);
     case 'spell':
-      if (action.spell === 'fireball') return 'Огненный шар';
-      if (action.spell === 'heal') return 'Лечение';
-      return ACTION_PHRASES.spell;
+      if (action.spell === 'fireball') return t('action.spellFireball', {}, lang);
+      if (action.spell === 'heal') return t('action.spellHeal', {}, lang);
+      return t('action.spell', {}, lang);
     default:
-      return own(ACTION_PHRASES, type) ? ACTION_PHRASES[type] : UNKNOWN_ACTION_PHRASE;
+      return own(ACTION_PHRASES, type) ? t('action.' + type, {}, lang) : t('action.unknown', {}, lang);
   }
 }
 
 /**
  * Список действий (например botActions или actions боя) → строка журнала «a → b → c».
  * @param {Array} actions
+ * @param {{ lang?: string }} [options]
  * @returns {string}
  */
-export function actionsPhrase(actions) {
+export function actionsPhrase(actions, options = {}) {
   if (!Array.isArray(actions)) return '';
-  return actions.map((action) => actionPhrase(action)).join(' → ');
+  return actions.map((action) => actionPhrase(action, options)).join(' → ');
 }
 
 // Тост об ошибке исчезает через 2.5 секунды (ступень J1).
@@ -171,45 +185,45 @@ export const ADVENTURE_HINTS = Object.freeze({
 /**
  * Подсказка для кнопок карты (End turn / казарма / найм), если действие сейчас недоступно.
  * Повторяет гейты canActInAdventure, но только для текста title — правила всё равно проверяет сервер.
- * @param {{ state?: object, myPlayerId?: string, isAnimating?: boolean, gameOver?: boolean }} ctx
+ * @param {{ state?: object, myPlayerId?: string, isAnimating?: boolean, gameOver?: boolean, lang?: string }} ctx
  * @returns {string} '' — действия доступны
  */
-export function adventureBlockHint({ state, myPlayerId, isAnimating, gameOver } = {}) {
-  if (gameOver) return ADVENTURE_HINTS.game_over;
-  if (!state) return ADVENTURE_HINTS.no_game;
-  if (isAnimating) return ADVENTURE_HINTS.animation_in_progress;
-  if (state.phase !== 'adventure') return ADVENTURE_HINTS.battle;
-  if (state.pendingReward) return ADVENTURE_HINTS.reward_pending;
-  if (state.currentPlayerId !== myPlayerId) return ADVENTURE_HINTS.not_your_turn;
+export function adventureBlockHint({ state, myPlayerId, isAnimating, gameOver, lang } = {}) {
+  if (gameOver) return t('hint.game_over', {}, lang);
+  if (!state) return t('hint.no_game', {}, lang);
+  if (isAnimating) return t('hint.animation_in_progress', {}, lang);
+  if (state.phase !== 'adventure') return t('hint.battle', {}, lang);
+  if (state.pendingReward) return t('hint.reward_pending', {}, lang);
+  if (state.currentPlayerId !== myPlayerId) return t('hint.not_your_turn', {}, lang);
   return '';
 }
 
 /**
  * Подсказка кнопке найма: почему она неактивна (казарма/золото) или '' — можно нанимать.
- * @param {{ player?: object, cost?: number, baseHint?: string }} ctx
+ * @param {{ player?: object, cost?: number, baseHint?: string, lang?: string }} ctx
  * @returns {string}
  */
-export function recruitBlockHint({ player, cost, baseHint = '' } = {}) {
+export function recruitBlockHint({ player, cost, baseHint = '', lang } = {}) {
   if (baseHint) return baseHint;
   const hasBarracks = Boolean(player && player.hasBarracks);
-  if (!hasBarracks) return `Сначала постройте казарму (${BARRACKS_COST_HINT} золота)`;
+  if (!hasBarracks) return t('hint.buildBarracks', { cost: BARRACKS_COST_HINT }, lang);
   const gold = player && typeof player.gold === 'number' ? player.gold : 0;
   const price = Number.isInteger(cost) ? cost : 0;
-  if (gold < price) return `Недостаточно золота: нужно ${price}`;
+  if (gold < price) return t('hint.notEnoughGold', { cost: price }, lang);
   return '';
 }
 
 /**
  * Подсказка кнопке «Построить казарму»: уже построена / не хватает золота / '' — можно строить.
- * @param {{ player?: object, baseHint?: string }} ctx
+ * @param {{ player?: object, baseHint?: string, lang?: string }} ctx
  * @returns {string}
  */
-export function barracksBlockHint({ player, baseHint = '' } = {}) {
+export function barracksBlockHint({ player, baseHint = '', lang } = {}) {
   if (baseHint) return baseHint;
   const hasBarracks = Boolean(player && player.hasBarracks);
-  if (hasBarracks) return REJECT_MESSAGES.already_built;
+  if (hasBarracks) return t('reject.already_built', {}, lang);
   const gold = player && typeof player.gold === 'number' ? player.gold : 0;
-  if (gold < BARRACKS_COST_HINT) return `Недостаточно золота: нужно ${BARRACKS_COST_HINT}`;
+  if (gold < BARRACKS_COST_HINT) return t('hint.notEnoughGold', { cost: BARRACKS_COST_HINT }, lang);
   return '';
 }
 

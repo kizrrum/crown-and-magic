@@ -3,6 +3,9 @@
 // state.battle.currentUnitId. В PvP currentPlayerId карты остаётся на атакующем
 // весь бой, поэтому для индикатора хода боя он не подходит.
 
+// Ступень L1: тексты плашки хода — из общего словаря i18n (ru по умолчанию).
+import { t } from './i18n.js';
+
 export function activePlayerId(state) {
   if (!state || typeof state !== 'object') return null;
 
@@ -22,19 +25,19 @@ export function activePlayerId(state) {
 
 export function turnBadgeView(state, myPlayerId, gameOver) {
   if (gameOver) {
-    return { text: 'Игра окончена', className: 'turn-badge turn-badge--other' };
+    return { text: t('turn.gameOver'), className: 'turn-badge turn-badge--other' };
   }
 
   if (!state) {
     return {
-      text: myPlayerId ? 'Ожидание соперника' : 'Ожидание',
+      text: myPlayerId ? t('turn.waitingOpponent') : t('turn.waiting'),
       className: 'turn-badge turn-badge--other',
     };
   }
 
   if (myPlayerId && activePlayerId(state) === myPlayerId) {
-    return { text: 'Твой ход', className: 'turn-badge turn-badge--mine' };
+    return { text: t('turn.mine'), className: 'turn-badge turn-badge--mine' };
   }
 
-  return { text: 'Ход соперника', className: 'turn-badge turn-badge--other' };
+  return { text: t('turn.opponent'), className: 'turn-badge turn-badge--other' };
 }

@@ -5,6 +5,8 @@
 // Ступень G3: добавлены HP/мана героя и полоски HP стеков (модель — public/hp_view.js).
 
 import { HERO_MAX_HP_HINT, HERO_MAX_MANA_HINT, stackBar, valueBar } from './hp_view.js';
+// Ступень L1: подписи юнитов, бонус и доход — из общего словаря i18n (ru по умолчанию).
+import { t } from './i18n.js';
 
 // UI-хинт: синхронно с MINE_INCOME в server/engine.js (источник истины — сервер).
 export const MINE_INCOME_HINT = 100;
@@ -47,9 +49,10 @@ export const EXTRA_UNIT_LABELS = {
 };
 
 function unitLabel(type) {
-  if (typeof type !== 'string' || type === '') return 'Юнит';
-  if (Object.prototype.hasOwnProperty.call(UNIT_LABELS, type)) return UNIT_LABELS[type];
-  if (Object.prototype.hasOwnProperty.call(EXTRA_UNIT_LABELS, type)) return EXTRA_UNIT_LABELS[type];
+  if (typeof type !== 'string' || type === '') return t('unit.unknown');
+  if (Object.prototype.hasOwnProperty.call(UNIT_LABELS, type) || Object.prototype.hasOwnProperty.call(EXTRA_UNIT_LABELS, type)) {
+    return t('unit.' + type);
+  }
   return type;
 }
 
@@ -180,7 +183,7 @@ export function getHeroView(state, myPlayerId) {
   // H2: уровень героя и бонус к атаке/защите его юнитов в бою (виден в любой фазе).
   const level = me.hero ? heroLevel(me.hero) : HERO_START_LEVEL_HINT;
   const bonus = level - HERO_START_LEVEL_HINT;
-  const bonusText = bonus > 0 ? `+${bonus} атака/защита` : '';
+  const bonusText = bonus > 0 ? t('hero.bonusValue', { bonus }) : '';
 
   return {
     ready: true,
@@ -190,7 +193,7 @@ export function getHeroView(state, myPlayerId) {
     ownedMines,
     minesText: String(ownedMines),
     income,
-    incomeText: income > 0 ? `+${income} / ход` : '0 / ход',
+    incomeText: income > 0 ? t('hero.incomeValue', { income }) : t('hero.incomeZero'),
     movePoints,
     movePointsText,
     level,

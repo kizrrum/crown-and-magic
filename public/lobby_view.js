@@ -3,6 +3,8 @@
 // Случайность для кода комнаты приходит снаружи: готовые байты (crypto) или функция rng.
 
 import { PLAYER_COLOR_NAMES, DEFAULT_PLAYER_COLORS, isPlayerColor } from './player_colors.js';
+// Ступень L1: подписи цветов и отказы комнаты — из общего словаря i18n (ru по умолчанию).
+import { t } from './i18n.js';
 
 export const ROOM_CODE_PREFIX = 'cm-';
 export const ROOM_CODE_MIN_LENGTH = 2;
@@ -68,16 +70,16 @@ export function inviteUrl(location, roomId) {
 
 // Шаг H3: текст отказа комнаты для лобби. room_already_started / room_full —
 // явная подсказка с кодом комнаты; для прочих причин — пустая строка.
-export function roomRejectedMessage(reason, roomId) {
+export function roomRejectedMessage(reason, roomId, lang = null) {
   const code =
     normalizeRoomCode(roomId) ||
     (typeof roomId === 'string' ? roomId.trim().toLowerCase() : '');
   const label = code ? ` “${code}”` : '';
   if (reason === 'room_already_started') {
-    return `Комната${label} уже идёт. Создайте новую комнату или введите другой код.`;
+    return t('lobby.roomAlreadyStarted', { label }, lang);
   }
   if (reason === 'room_full') {
-    return `Комната${label} заполнена. Создайте новую комнату или введите другой код.`;
+    return t('lobby.roomFullRejected', { label }, lang);
   }
   return '';
 }
@@ -98,7 +100,7 @@ export function stripRoomFromLocation(location) {
 // Палитра лобби: свой цвет подсвечен, цвет соперника заблокирован.
 // colors = { p1: 'blue'|null, p2: 'red'|null } из комнаты (null — игрок ещё не вошёл),
 // поэтому цвет отсутствующего соперника НЕ блокируется.
-export function paletteView(colors, myPlayerId) {
+export function paletteView(colors, myPlayerId, lang = null) {
   const map = colors && typeof colors === 'object' ? colors : {};
   const mine = myPlayerId === 'p1' || myPlayerId === 'p2' ? myPlayerId : null;
   const otherId = mine === 'p1' ? 'p2' : mine === 'p2' ? 'p1' : null;
@@ -106,7 +108,7 @@ export function paletteView(colors, myPlayerId) {
   const opponentColor = otherId && isPlayerColor(map[otherId]) ? map[otherId] : null;
   const swatches = PLAYER_COLOR_NAMES.map((color) => ({
     color,
-    label: COLOR_LABELS[color] || color,
+    label: t('color.' + color, {}, lang) || COLOR_LABELS[color] || color,
     selected: Boolean(myColor) && color === myColor,
     disabled: color === opponentColor && color !== myColor,
   }));

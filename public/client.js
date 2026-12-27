@@ -85,6 +85,14 @@ import {
   isRulesBackdropClick,
   isRulesEscape,
 } from './rules_modal.js';
+// Ступень L1: клиентская локализация (ru/en, переключатель в шапке, ключ cm:lang).
+import {
+  t,
+  getLanguage,
+  setLanguage,
+  hasKey,
+  BUTTON_LABEL_KEYS,
+} from './i18n.js';
 
 const params = new URLSearchParams(window.location.search);
 // Ступень G4: без ?room=... показываем стартовое лобби; с ?room=... — автоподключение как раньше.
@@ -128,6 +136,8 @@ const SPELL_UI = {
   fireball: { name: 'Огненный шар', cost: 3, target: 'enemy' },
   heal: { name: 'Лечение', cost: 2, target: 'ally' },
 };
+// Ступень L1: ключи словаря для названий заклинаний (SPELL_UI остаётся прежней формы).
+const SPELL_KEYS = { fireball: 'spell.fireball', heal: 'spell.heal' };
 const DEFAULT_UNIT_MOVE_RANGE = 3;  // фолбэк для боёв из старых снапшотов
 const UNIT_INITIATIVE_FALLBACK = { pikeman: 6, archer: 8, goblin: 4, cavalry: 9, mage: 7 }; // порядок хода старых боёв
 
@@ -219,20 +229,243 @@ const restartBtn = document.getElementById('restart-btn');
 
 function updateRoomLabel() {
   if (!roomLabel) return;
-  roomLabel.textContent = roomId ? `комната: ${roomId}` : 'комната: —';
+  roomLabel.textContent = roomId ? t('room.label', { room: roomId }) : t('room.empty');
 }
 updateRoomLabel();
 
-// Ступень J1: видимые подписи кнопок — из словаря messages_ru.js. Часть текстов в index.html
-// исторически английская (их закрепляет старый test/new_units.test.js), поэтому русские
-// подписи выставляются при загрузке страницы.
-function applyRussianLabels() {
-  for (const [id, text] of Object.entries(BUTTON_LABELS)) {
+// Ступень J1/L1: видимые подписи кнопок — из общего словаря i18n (ru — прежние русские
+// тексты messages_ru.js, en — английский перевод). Имя applyRussianLabels сохранено для
+// совместимости: часть подписей в index.html исторически английская (их закрепляет старый
+// test/new_units.test.js), поэтому подписи выставляются из словаря при загрузке.
+function applyButtonLabels() {
+  for (const id of Object.keys(BUTTON_LABELS)) {
     const el = document.getElementById(id);
-    if (el) el.textContent = text;
+    if (!el) continue;
+    const key = BUTTON_LABEL_KEYS[id];
+    el.textContent = key ? t(key) : BUTTON_LABELS[id];
   }
 }
+function applyRussianLabels() {
+  applyButtonLabels();
+}
 applyRussianLabels();
+
+// Ступень L1: подписи переключателя языка (RU/EN) и aria-pressed активного языка.
+function updateLangButtons() {
+  const current = getLanguage();
+  for (const btn of document.querySelectorAll('[data-lang]')) {
+    const lang = btn.dataset ? btn.dataset.lang : btn.getAttribute('data-lang');
+    const active = lang === current;
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    btn.classList.toggle('is-active', active);
+  }
+}
+
+// Первый/последний непустой текстовый узел элемента (для «Золото: <span>…», легенды).
+function setLeadingText(el, text) {
+  if (!el) return;
+  const nodes = el.childNodes || [];
+  for (let i = 0; i < nodes.length; i++) {
+    if (nodes[i] && nodes[i].nodeType === 3 && String(nodes[i].nodeValue || '').trim() !== '') {
+      nodes[i].nodeValue = text;
+      return;
+    }
+  }
+}
+function setTrailingText(el, text) {
+  if (!el) return;
+  const nodes = el.childNodes || [];
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    if (nodes[i] && nodes[i].nodeType === 3 && String(nodes[i].nodeValue || '').trim() !== '') {
+      nodes[i].nodeValue = text;
+      return;
+    }
+  }
+}
+
+function setTextById(id, key) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = t(key);
+}
+function setAttrById(id, attr, key) {
+  const el = document.getElementById(id);
+  if (el) el.setAttribute(attr, t(key));
+}
+function setPrefixByChildId(id, key) {
+  const child = document.getElementById(id);
+  if (child && child.parentElement) setLeadingText(child.parentElement, t(key));
+}
+
+// Ступень L1: перевод статических подписей index.html (разметку не переписываем, чтобы
+// сохранить все старые id/тексты для старых статических тестов). Вызывается при загрузке
+// и при каждой смене языка.
+function applyStaticLanguage() {
+  const lang = getLanguage();
+  try {
+    document.documentElement.lang = lang;
+  } catch (err) {
+    /* ignore */
+  }
+  updateLangButtons();
+
+  // Шапка
+  setTextById('rules-btn', 'header.rules');
+  setAttrById('rules-btn', 'title', 'header.rulesTitle');
+  const langSwitch = document.getElementById('lang-switch');
+  if (langSwitch) langSwitch.setAttribute('aria-label', t('header.langGroupAria'));
+
+  // Лобби
+  const lobby = document.getElementById('lobby');
+  if (lobby) lobby.setAttribute('aria-label', t('lobby.aria'));
+  const lobbyTitle = document.querySelector('#lobby h2');
+  if (lobbyTitle) lobbyTitle.textContent = t('lobby.title');
+  const lobbyCodeLabel = document.querySelector('#lobby label[for="lobby-room-code"]');
+  if (lobbyCodeLabel) lobbyCodeLabel.textContent = t('lobby.roomCode');
+  const lobbyCodeInput = document.getElementById('lobby-room-code');
+  if (lobbyCodeInput) lobbyCodeInput.setAttribute('placeholder', t('lobby.roomPlaceholder'));
+  setTextById('lobby-create', 'lobby.create');
+  setTextById('lobby-join', 'lobby.join');
+  setTextById('lobby-vs-ai', 'lobby.vsAi');
+  const inviteLabel = document.querySelector('#lobby .lobby-invite-label');
+  if (inviteLabel) setLeadingText(inviteLabel, t('lobby.roomCodePrefix'));
+  setAttrById('lobby-invite-link', 'aria-label', 'lobby.inviteAria');
+  setTextById('lobby-copy-invite', 'lobby.copyInvite');
+  const colorTitle = document.querySelector('#lobby .lobby-colors .lobby-label');
+  if (colorTitle) colorTitle.textContent = t('lobby.bannerColor');
+  const palette = document.getElementById('lobby-palette');
+  if (palette) {
+    palette.setAttribute('aria-label', t('lobby.bannerColor'));
+    for (const btn of palette.querySelectorAll('[data-color]')) {
+      const color = btn.dataset ? btn.dataset.color : btn.getAttribute('data-color');
+      const key = 'color.' + color;
+      if (hasKey(lang, key)) btn.textContent = t(key);
+    }
+  }
+
+  // Карта, награда, бой
+  const mapTitle = document.querySelector('#map-panel h2');
+  if (mapTitle) mapTitle.textContent = t('map.title');
+  setAttrById('reward-panel', 'aria-label', 'map.rewardAria');
+  setTextById('reward-text', 'reward.prompt');
+  setTextById('reward-gold', 'reward.gold300');
+  setTextById('reward-level', 'reward.level1');
+  const battleTitle = document.querySelector('#battle-panel h2');
+  if (battleTitle) battleTitle.textContent = t('battle.title');
+  setTextById('wait-btn', 'button.wait');
+  setTextById('defend-btn', 'button.defend');
+  setTextById('spell-btn', 'button.fireball');
+  setTextById('heal-btn', 'button.heal');
+  setAttrById('battle-mana-bar', 'aria-label', 'battle.manaAria');
+  applyButtonLabels();
+
+  // Панель героя
+  setAttrById('hero-panel', 'aria-label', 'hero.panelAria');
+  const heroTitle = document.querySelector('#hero-panel h2');
+  if (heroTitle) heroTitle.textContent = t('hero.title');
+  setAttrById('hero-portrait', 'aria-label', 'hero.portraitAria');
+  setPrefixByChildId('hero-gold', 'hero.gold');
+  setPrefixByChildId('hero-mines', 'hero.mines');
+  setPrefixByChildId('hero-income', 'hero.income');
+  setPrefixByChildId('hero-move-points', 'hero.movePoints');
+  setPrefixByChildId('hero-level', 'hero.level');
+  setPrefixByChildId('hero-level-bonus', 'hero.bonus');
+  const heroBarLabels = document.querySelectorAll('#hero-panel .hero-vitals .stat-bar-label');
+  if (heroBarLabels[0]) heroBarLabels[0].textContent = t('hero.hp');
+  if (heroBarLabels[1]) heroBarLabels[1].textContent = t('hero.mana');
+  setAttrById('hero-hp-bar', 'aria-label', 'hero.hpAria');
+  setAttrById('hero-mana-bar', 'aria-label', 'hero.manaAria');
+  const armyTitle = document.querySelector('#hero-panel .hero-army-title');
+  if (armyTitle) armyTitle.textContent = t('hero.army');
+  setAttrById('minimap-canvas', 'aria-label', 'hero.minimapAria');
+  const legendKeys = [
+    ['legend-dot--mine', 'map.legendMine'],
+    ['legend-dot--town', 'map.legendTown'],
+    ['legend-dot--monster', 'map.legendMonster'],
+    ['legend-dot--chest', 'map.legendChest'],
+  ];
+  for (const [cls, key] of legendKeys) {
+    const dot = document.querySelector('#hero-panel .' + cls);
+    if (dot && dot.parentElement) setTrailingText(dot.parentElement, t(key));
+  }
+
+  // Статус и журнал
+  const statusTitle = document.querySelector('#status-panel h2');
+  if (statusTitle) statusTitle.textContent = t('status.title');
+  setPrefixByChildId('you', 'status.you');
+  setPrefixByChildId('turn', 'status.turn');
+  setPrefixByChildId('gold', 'status.gold');
+  setPrefixByChildId('hero', 'status.hero');
+  setPrefixByChildId('mines', 'status.mines');
+  setPrefixByChildId('barracks', 'status.barracks');
+  setPrefixByChildId('seq', 'status.seq');
+  setPrefixByChildId('mana', 'status.mana');
+  const logTitle = document.querySelector('#log-panel h2');
+  if (logTitle) logTitle.textContent = t('status.logTitle');
+
+  // Окно правил
+  applyRulesTranslations();
+}
+
+// Ступень L1: перевод окна #rules-modal (тексты — из словаря i18n; id и числа не меняются).
+function applyRulesTranslations() {
+  const modal = document.getElementById('rules-modal');
+  if (!modal) return;
+  setTextById('rules-title', 'rules.title');
+  const close = document.getElementById('rules-close');
+  if (close) {
+    close.setAttribute('aria-label', t('rules.closeAria'));
+    close.setAttribute('title', t('rules.closeTitle'));
+  }
+  const goal = document.getElementById('rules-goal');
+  if (goal) {
+    const h3 = goal.querySelector('h3');
+    if (h3) h3.textContent = t('rules.goalTitle');
+    const items = goal.querySelectorAll('.rules-list > li');
+    for (let i = 0; i < items.length; i++) items[i].innerHTML = t('rules.goal' + (i + 1));
+  }
+  const town = document.getElementById('rules-town');
+  if (town) {
+    const h3 = town.querySelector('h3');
+    if (h3) h3.textContent = t('rules.townTitle');
+    const paragraphs = town.querySelectorAll('p.rules-text');
+    if (paragraphs[0]) paragraphs[0].innerHTML = t('rules.townIntro');
+    if (paragraphs[1]) paragraphs[1].textContent = t('rules.townOutro');
+    const ths = town.querySelectorAll('thead th');
+    const thKeys = [
+      'rules.colUnit',
+      'rules.colCost',
+      'rules.colHp',
+      'rules.colDamage',
+      'rules.colAttack',
+      'rules.colDefense',
+      'rules.colSpeed',
+      'rules.colRange',
+    ];
+    for (let i = 0; i < ths.length && i < thKeys.length; i++) ths[i].textContent = t(thKeys[i]);
+    const units = [
+      ['rules-unit-pikeman', 'unit.pikeman'],
+      ['rules-unit-archer', 'unit.archer'],
+      ['rules-unit-cavalry', 'unit.cavalry'],
+      ['rules-unit-mage', 'unit.mage'],
+      ['rules-unit-goblin', 'unit.goblinMonster'],
+    ];
+    for (const [id, key] of units) {
+      const row = document.getElementById(id);
+      const td = row ? row.querySelector('td') : null;
+      if (td) td.textContent = t(key);
+    }
+  }
+  const battle = document.getElementById('rules-battle');
+  if (battle) {
+    const h3 = battle.querySelector('h3');
+    if (h3) h3.textContent = t('rules.battleTitle');
+    const items = battle.querySelectorAll('.rules-list > li');
+    for (let i = 0; i < items.length; i++) items[i].innerHTML = t('rules.battle' + (i + 1));
+  }
+  const hint = modal.querySelector('.modal-hint');
+  if (hint) hint.textContent = t('rules.footHint');
+  setTextById('rules-ok', 'rules.ok');
+}
 
 // Ступень A: идентификатор сессии клиента для переподключения.
 // Храним в sessionStorage: он переживает F5/рефреш и обрыв сети в той же вкладке,
@@ -274,6 +507,7 @@ let myPlayerId = null;
 let state = null;
 let lastBattle = null;
 let gameOver = false;
+let gameOverIWon = false; // ступень L1: запомнить итог для перевода оверлея при смене языка
 let lastActionId = null;   // actionId последнего state_update / battle_update
 let spellMode = null;      // ступень D/E5: выбранное заклинание ('fireball' | 'heal') или null
 let prevState = null;      // снимок предыдущего состояния — только для diff анимаций
@@ -384,6 +618,7 @@ function log(message, payload, kind) {
 
 // Ступень J1: тост в верхней части экрана с понятной причиной (исчезает через 2.5 с).
 let toastTimer = null;
+let toastSpec = null; // ступень L1: функция пересчёта текста тоста при смене языка
 function showToast(text) {
   if (!toastEl || !text) return;
   toastEl.textContent = text;
@@ -392,15 +627,20 @@ function showToast(text) {
   if (toastTimer) clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     toastTimer = null;
+    toastSpec = null;
     toastEl.classList.remove('toast--visible');
     toastEl.hidden = true;
   }, TOAST_DURATION_MS);
+}
+function refreshToast() {
+  if (!toastSpec || !toastEl || toastEl.hidden) return;
+  toastEl.textContent = toastSpec();
 }
 
 // Ступень J1: как называть игрока в журнале («p1», «p2 (ИИ)»).
 function turnName(playerId) {
   if (!playerId) return '—';
-  return vsAiMode && playerId === 'p2' ? 'p2 (ИИ)' : playerId;
+  return vsAiMode && playerId === 'p2' ? t('player.ai') : playerId;
 }
 
 // ---------------------------------------------------------------------------
@@ -681,9 +921,9 @@ function animateStateUpdate(anim, oldState, payload) {
     if (winnerId === myPlayerId) {
 
       playSfx('win');
-      showBanner('Победа!', 'win');
+      showBanner(t('banner.win'), 'win');
     } else {
-      showBanner('Победа соперника', 'win');
+      showBanner(t('banner.opponentWin'), 'win');
     }
   }
 
@@ -1214,7 +1454,7 @@ function runRoundBanner(round) {
   playSfx('round');
   runDecorFx(900, (elapsed, progress) => ({
     banner: {
-      text: `Раунд ${round}`,
+      text: t('battle.round', { round }),
       alpha: progress < 0.65 ? 1 : Math.max(0, 1 - (progress - 0.65) / 0.35),
     },
   }));
@@ -1337,7 +1577,7 @@ function scheduleQuickEffects(anim, oldState, payload) {
         pulseMapFloater(
           chooser.hero.pos.x,
           chooser.hero.pos.y,
-          `+${levelAfter - levelBefore} ур.`,
+          t('float.levelShort', { n: levelAfter - levelBefore }),
           '#a8e6a0',
           800
         );
@@ -1482,7 +1722,7 @@ function updateSoundButton() {
   const on = isSfxEnabled();
   soundToggleBtn.textContent = on ? '🔊' : '🔇';
   soundToggleBtn.setAttribute('aria-pressed', String(on));
-  soundToggleBtn.title = on ? 'Звук включён (клик — выключить)' : 'Звук выключен (клик — включить)';
+  soundToggleBtn.title = on ? t('sound.onTitle') : t('sound.offTitle');
 }
 
 function flashEl(el) {
@@ -1614,7 +1854,7 @@ function renderStatus() {
     barracksEl.textContent = '—';
     seqEl.textContent = '—';
     if (manaEl) manaEl.textContent = '—';
-    if (battleManaEl) battleManaEl.textContent = 'Мана: —';
+    if (battleManaEl) battleManaEl.textContent = t('battle.manaEmpty');
     // Ступень G3: без состояния полоска маны в бою пустая
     paintStatBar(battleManaFillEl, battleManaBarEl, null, null, HERO_MAX_MANA_HINT, 'stat-bar-fill--mana');
     updateControls();
@@ -1628,12 +1868,15 @@ function renderStatus() {
   ).length;
 
   turnEl.textContent = activeId || '—';
-  // Ступень I3: в партии против ИИ подписываем ход бота
+  // Ступень I3: в партии против ИИ подписываем ход бота.
+  // Ступень L1: русская строка сохранена дословно (её проверяет старый статический тест),
+  // для EN поверх неё подставляется перевод из словаря i18n.
   if (vsAiMode && activeId === 'p2') turnEl.textContent = 'p2 (ИИ)';
+  if (vsAiMode && activeId === 'p2' && getLanguage() !== 'ru') turnEl.textContent = t('player.ai');
   goldEl.textContent = me ? String(me.gold) : '—';
   heroEl.textContent = me ? `(${me.hero.pos.x},${me.hero.pos.y})` : '—';
   minesEl.textContent = String(ownedMines);
-  barracksEl.textContent = me && me.hasBarracks ? 'да' : 'нет';
+  barracksEl.textContent = me && me.hasBarracks ? t('common.yes') : t('common.no');
   seqEl.textContent = String(state.actionSeq);
   // Ступень E5: мана есть и на карте (hero.mana, растёт на +2 за end_turn), и в бою
   // (battle.mana) — в бою показываем боевую, вне боя — героя; то же в панели боя.
@@ -1642,7 +1885,7 @@ function renderStatus() {
   const manaValue = typeof battleMana === 'number' ? battleMana : heroMana;
   const manaText = typeof manaValue === 'number' ? String(manaValue) : '—';
   if (manaEl) manaEl.textContent = manaText;
-  if (battleManaEl) battleManaEl.textContent = `Мана: ${manaText}`;
+  if (battleManaEl) battleManaEl.textContent = t('battle.mana', { value: manaText });
   // Ступень G3: полоска маны в панели боя (та же величина, что в подписи)
   const battleManaBar = typeof manaValue === 'number' ? valueBar(manaValue, HERO_MAX_MANA_HINT) : null;
   paintStatBar(battleManaFillEl, battleManaBarEl, null, battleManaBar, HERO_MAX_MANA_HINT, 'stat-bar-fill--mana');
@@ -1747,6 +1990,7 @@ function renderBattleOrder() {
   const round = Number.isInteger(battle.round) ? battle.round : 1;
   const playerColors = playerColorMap(state);
   const orderKey = JSON.stringify([
+    getLanguage(),
     playerColors.p1,
     playerColors.p2,
     round,
@@ -1761,7 +2005,7 @@ function renderBattleOrder() {
 
   const roundEl = document.createElement('span');
   roundEl.className = 'order-round';
-  roundEl.textContent = `Раунд ${round}`;
+  roundEl.textContent = t('battle.round', { round });
   battleOrderEl.appendChild(roundEl);
 
   for (const unit of queue) {
@@ -1780,7 +2024,15 @@ function renderBattleOrder() {
 
     const label = document.createElement('span');
     label.className = 'order-chip-label';
-    label.textContent = unit.type + ' ' + unit.count + ' (' + unit.owner + ')';
+    if (getLanguage() === 'ru') {
+      // Ступень L1: в RU подпись чипа — прежний формат (unit count (owner)), его ждёт
+      // старый статический тест; в EN — переведённое название юнита из словаря.
+      label.textContent = unit.type + ' ' + unit.count + ' (' + unit.owner + ')';
+    } else {
+      const unitKey = 'battle.orderUnit.' + unit.type;
+      const unitName = hasKey(getLanguage(), unitKey) ? t(unitKey) : String(unit.type);
+      label.textContent = t('battle.orderChip', { unit: unitName, count: unit.count, owner: unit.owner });
+    }
 
     chip.appendChild(icon);
     chip.appendChild(label);
@@ -1801,7 +2053,7 @@ function renderRewardPanel() {
   const view = getRewardView(state, myPlayerId);
   rewardPanelEl.style.display = view.visible ? '' : 'none';
   if (!view.visible) return;
-  if (rewardTextEl) rewardTextEl.textContent = 'Сундук с сокровищами! Выберите награду:';
+  if (rewardTextEl) rewardTextEl.textContent = t('reward.prompt');
   if (rewardGoldBtn) rewardGoldBtn.textContent = view.goldText;
   if (rewardLevelBtn) rewardLevelBtn.textContent = view.levelText;
 }
@@ -1815,6 +2067,7 @@ function renderHeroPanel(fx = null) {
   // Тексты и армию обновляем только при изменении данных, чтобы не перестраивать
   // DOM на каждом rAF-кадре проезда героя (state во время анимации уже финальный).
   const viewKey = JSON.stringify([
+    getLanguage(),
     view.ready,
     view.playerId,
     playerColors[view.playerId] || null,
@@ -1853,7 +2106,7 @@ function renderHeroPanel(fx = null) {
     // H2: уровень героя и его бонус к атаке/защите юнитов в бою
     if (heroLevelEl) heroLevelEl.textContent = view.levelText;
     if (heroBonusEl) heroBonusEl.textContent = view.bonusText || '—';
-    if (heroArmyTotalEl) heroArmyTotalEl.textContent = view.ready ? `Всего: ${view.total}` : '';
+    if (heroArmyTotalEl) heroArmyTotalEl.textContent = view.ready ? t('hero.total', { total: view.total }) : '';
     // Ступень G3: полоски HP и маны героя
     paintStatBar(heroHpFillEl, heroHpBarEl, heroHpTextEl, view.hpBar, HERO_MAX_HP_HINT);
     paintStatBar(
@@ -1875,7 +2128,7 @@ function renderHeroPanel(fx = null) {
       } else if (view.armyEmpty) {
         const empty = document.createElement('div');
         empty.className = 'army-empty';
-        empty.textContent = 'Армия пуста';
+        empty.textContent = t('hero.armyEmpty');
         heroArmyEl.appendChild(empty);
       } else {
         for (const stack of view.army) {
@@ -1913,7 +2166,7 @@ function renderHeroPanel(fx = null) {
             const track = document.createElement('span');
             track.className = 'stat-bar-track';
             track.setAttribute('role', 'progressbar');
-            track.setAttribute('aria-label', `Здоровье стека: ${stack.label}`);
+            track.setAttribute('aria-label', t('hero.stackHpAria', { label: stack.label }));
             track.setAttribute('aria-valuemin', '0');
             track.setAttribute('aria-valuemax', String(stack.hpBar.max));
             track.setAttribute('aria-valuenow', String(stack.hpBar.hp));
@@ -1933,7 +2186,7 @@ function renderHeroPanel(fx = null) {
         if (view.armyInBattle) {
           const note = document.createElement('div');
           note.className = 'army-note';
-          note.textContent = 'в бою — текущие потери';
+          note.textContent = t('hero.armyInBattleNote');
           heroArmyEl.appendChild(note);
         }
       }
@@ -2427,7 +2680,7 @@ battleCanvas.addEventListener('click', (event) => {
         action: { type: 'spell', unitId: currentUnit.id, spell: mode, targetId: target.id },
       });
     } else {
-      log(`заклинание «${SPELL_UI[mode].name}» отменено`);
+      log(t('battle.spellCancelled', { spell: t(SPELL_KEYS[mode] || 'spell.fireball') }));
       renderAll();
     }
     return;
@@ -2536,6 +2789,8 @@ let lobbyNotice = '';            // H3: текст отказа комнаты, 
 // Ступень I3: партия против бота p2 (режим «Против ИИ»): join_room уходит с vsAi: true,
 // статус подписывает ход бота, кнопка рестарта называется «Реванш».
 let vsAiMode = false;
+// Ступень J1/L1: русская константа сохранена для совместимости; фактический показ идёт
+// через t('lobby.defaultHint') (ru — этот же текст, en — перевод).
 const DEFAULT_LOBBY_HINT = 'Выберите цвет знамени и создайте комнату или войдите по коду.';
 
 // Ступень K1: статистика партий внизу лобби (stats_update при подключении и после партии).
@@ -2546,14 +2801,23 @@ function statsCount(value) {
   return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
 }
 
-// Текст плашки: «Сыграно партий: X · Побед над ИИ: Y · Активных комнат: Z».
+// Текст плашки: «Сыграно партий: X · Побед над ИИ: Y · Активных комнат: Z» (ключ lobby.stats).
 function formatLobbyStats(snapshot) {
   const s = snapshot && typeof snapshot === 'object' ? snapshot : {};
-  return (
-    `Сыграно партий: ${statsCount(s.totalFinished)} · ` +
-    `Побед над ИИ: ${statsCount(s.aiHumanWins)} · ` +
-    `Активных комнат: ${statsCount(s.activeRooms)}`
-  );
+  // Ступень L1: русская ветка дословно повторяет прежний шаблон K1 (его проверяет
+  // старый test/stats.test.js), английская — из общего словаря i18n.
+  if (getLanguage() === 'ru') {
+    return (
+      `Сыграно партий: ${statsCount(s.totalFinished)} · ` +
+      `Побед над ИИ: ${statsCount(s.aiHumanWins)} · ` +
+      `Активных комнат: ${statsCount(s.activeRooms)}`
+    );
+  }
+  return t('lobby.stats', {
+    total: statsCount(s.totalFinished),
+    aiWins: statsCount(s.aiHumanWins),
+    activeRooms: statsCount(s.activeRooms),
+  });
 }
 
 function renderLobbyStats() {
@@ -2562,21 +2826,55 @@ function renderLobbyStats() {
 }
 
 // Общая подсказка лобби. Пока показан отказ комнаты (lobbyNotice), она не перетирает его.
-function setLobbyHint(text) {
+// Ступень L1: подсказки хранятся функциями () => t(...), чтобы при смене языка текст
+// пересчитывался на новом языке (с сохранением причины/параметров).
+let lobbyHintFn = () => t('lobby.defaultHint');
+let lobbyNoticeFn = null;
+function asHintFn(value, fallback) {
+  if (typeof value === 'function') return value;
+  if (typeof value === 'string' && value !== '') return () => value;
+  return fallback;
+}
+function refreshLobbyHint() {
+  if (!lobbyHintEl) return;
+  const fn = lobbyNoticeFn || lobbyHintFn;
+  lobbyHintEl.textContent = fn ? fn() : '';
+  lobbyNotice = lobbyNoticeFn ? lobbyHintEl.textContent : '';
+}
+function setLobbyHint(value) {
+  // Ступень L1: удержание отказа проверяется и по прежней строке lobbyNotice (её ждёт
+  // старый статический тест), и по функции отказа lobbyNoticeFn.
   if (lobbyNotice) return;
-  if (lobbyHintEl) lobbyHintEl.textContent = text;
+  if (lobbyNoticeFn) return;
+  lobbyHintFn = asHintFn(value, () => t('lobby.defaultHint'));
+  refreshLobbyHint();
 }
 
 // Принудительно показать подсказку и снять удержание отказа (новый вход/новая комната).
-function showLobbyHint(text) {
+function showLobbyHint(value) {
   lobbyNotice = '';
-  if (lobbyHintEl) lobbyHintEl.textContent = text;
+  lobbyNoticeFn = null;
+  lobbyHintFn = asHintFn(value, () => t('lobby.defaultHint'));
+  refreshLobbyHint();
 }
 
 // H3: отказ комнаты (уже идёт / заполнена) держим, пока игрок не изменит код или не войдёт в другую.
-function showLobbyRejection(text) {
-  lobbyNotice = text || '';
-  if (lobbyHintEl) lobbyHintEl.textContent = lobbyNotice;
+function showLobbyRejection(value) {
+  lobbyNoticeFn = asHintFn(value, () => '');
+  refreshLobbyHint();
+}
+
+// Ожидание соперника в комнате roomId: в RU — прежняя строка (её ждёт старый статический
+// тест), в EN — перевод; в обоих случаях в lobbyHintFn кладётся функция пересчёта,
+// чтобы при смене языка текст обновился без потери комнаты.
+function showWaitingRoomHint() {
+  const hintFn = () => t('lobby.waitingRoom', { room: roomId });
+  if (getLanguage() === 'ru') {
+    showLobbyHint(`Комната ${roomId}: ожидание соперника…`);
+    lobbyHintFn = hintFn;
+  } else {
+    showLobbyHint(hintFn);
+  }
 }
 
 // H3: убрать ?room=... из адресной строки без перезагрузки (после отказа комнаты).
@@ -2609,6 +2907,14 @@ function renderLobby() {
   }
   renderLobbyPalette();
   renderLobbyStats();
+  refreshLobbyHint();
+}
+
+// Ступень L1: подпись цвета знамени из словаря (ru: Синий/…, en: Blue/…).
+function colorLabel(color) {
+  const key = 'color.' + color;
+  if (hasKey(getLanguage(), key)) return t(key);
+  return COLOR_LABELS[color] || color;
 }
 
 // Палитра: свой цвет подсвечен, цвет соперника заблокирован (disabled).
@@ -2632,7 +2938,11 @@ function chooseColorInLobby(color) {
   if (!color) return;
   if (!roomId) {
     pendingColor = color;
-    setLobbyHint(`Цвет знамени: ${COLOR_LABELS[color] || color}. Создайте комнату или войдите по коду.`);
+    setLobbyHint(() =>
+      t('lobby.colorChosen', {
+        color: hasKey(getLanguage(), 'color.' + color) ? t('color.' + color) : COLOR_LABELS[color] || color,
+      })
+    );
     renderLobbyPalette();
     return;
   }
@@ -2667,7 +2977,7 @@ function emitJoin() {
 function enterRoom(rawCode) {
   const code = normalizeRoomCode(rawCode);
   if (!isValidRoomCode(code)) {
-    setLobbyHint('Код комнаты: 2–24 символа, латиница, цифры и дефис (например cm-4821).');
+    setLobbyHint(() => t('lobby.invalidCode'));
     return;
   }
   roomId = code;
@@ -2677,7 +2987,7 @@ function enterRoom(rawCode) {
   lobbyWaiting = true;
   updateRoomLabel();
   setLobbyOpen(true);
-  showLobbyHint(`Комната ${code}: ожидание соперника…`);
+  showWaitingRoomHint();
   emitJoin();
   if (pendingColor) socket.emit('choose_color', { roomId, color: pendingColor });
 }
@@ -2694,7 +3004,7 @@ function enterAiRoom() {
   lobbyWaiting = false;
   updateRoomLabel();
   setLobbyOpen(true);
-  showLobbyHint('Игра против ИИ: партия начнётся сразу.');
+  showLobbyHint(() => t('lobby.aiStarting'));
   emitJoin();
   if (pendingColor) socket.emit('choose_color', { roomId, color: pendingColor });
 }
@@ -2721,7 +3031,7 @@ async function copyInviteLink() {
       copied = false;
     }
   }
-  setLobbyHint(copied ? 'Ссылка-приглашение скопирована.' : 'Скопируйте ссылку вручную из поля выше.');
+  setLobbyHint(() => t(copied ? 'lobby.copied' : 'lobby.copyManual'));
 }
 
 // Экран победы/поражения: текст результата + кнопка «Новая игра».
@@ -2763,9 +3073,11 @@ if (lobbyCodeInput) {
   });
   // H3: игрок изменил код — снимаем удержание отказа и возвращаем обычную подсказку.
   lobbyCodeInput.addEventListener('input', () => {
-    if (!lobbyNotice) return;
+    if (!lobbyNoticeFn && !lobbyNotice) return;
     lobbyNotice = '';
-    if (lobbyHintEl) lobbyHintEl.textContent = DEFAULT_LOBBY_HINT;
+    lobbyNoticeFn = null;
+    lobbyHintFn = () => t('lobby.defaultHint');
+    refreshLobbyHint();
   });
 }
 
@@ -2848,7 +3160,7 @@ document.addEventListener('keydown', (event) => {
 socket.on('connect', () => {
   window.socket = socket; // для отладки через DevTools
   console.log('[socket] connected', socket.id);
-  log('Подключено к серверу', undefined, 'event');
+  log(t('log.connected'), undefined, 'event');
   // sessionId (ступень A): сервер узнаёт нас при переподключении после F5/обрыва.
   // Ступень G4: в лобби комната ещё не выбрана — join_room отправит enterRoom().
   emitJoin();
@@ -2862,11 +3174,11 @@ socket.on('room_joined', (payload) => {
   lobbyWaiting = Boolean(payload.waiting);
   // Ступень J1: человеческие строки журнала вместо сырого payload.
   if (payload.reconnected) {
-    log(`Возврат в комнату ${payload.roomId}: вы — ${payload.playerId}`, undefined, 'event');
+    log(t('log.roomReturn', { room: payload.roomId, player: payload.playerId }), undefined, 'event');
   } else if (payload.waiting) {
-    log(`Вы в комнате ${payload.roomId}: вы — ${payload.playerId}, ждём соперника`, undefined, 'event');
+    log(t('log.roomWaiting', { room: payload.roomId, player: payload.playerId }), undefined, 'event');
   } else {
-    log(`Вы в комнате ${payload.roomId}: вы — ${payload.playerId}`, undefined, 'event');
+    log(t('log.roomJoined', { room: payload.roomId, player: payload.playerId }), undefined, 'event');
   }
   if (lobbyOpen) renderLobby();
   renderStatus();
@@ -2888,16 +3200,22 @@ socket.on('room_colors', (payload) => {
     renderLobby();
     const view = paletteView(roomColors, myPlayerId);
     if (view.myColor) {
-      const colorName = COLOR_LABELS[view.myColor] || view.myColor;
-      setLobbyHint(
-        lobbyWaiting && roomId
-          ? `Комната ${roomId}: ожидание соперника… Ваш цвет знамени: ${colorName}.`
-          : `Ваш цвет знамени: ${colorName}.`
-      );
+      const myColor = view.myColor;
+      const waitingRoom = roomId;
+      const isWaiting = lobbyWaiting;
+      setLobbyHint(() => {
+        const colorName = colorLabel(myColor);
+        return isWaiting && waitingRoom
+          ? t('lobby.waitingRoomWithColor', { room: waitingRoom, color: colorName })
+          : t('lobby.yourColor', { color: colorName });
+      });
     }
   }
   log(
-    `Цвета знамён: p1 — ${COLOR_LABELS[roomColors.p1] || 'не выбран'}, p2 — ${COLOR_LABELS[roomColors.p2] || 'не выбран'}`,
+    t('lobby.colorsLog', {
+      p1: roomColors.p1 ? colorLabel(roomColors.p1) : t('lobby.colorNotChosen'),
+      p2: roomColors.p2 ? colorLabel(roomColors.p2) : t('lobby.colorNotChosen'),
+    }),
     undefined,
     'event'
   );
@@ -2918,7 +3236,7 @@ socket.on('game_start', (payload) => {
   lobbyWaiting = false;
   // Ступень I3: game_start после «Реванша» приходит без vsAi — флаг режима сохраняем.
   if (payload.vsAi === true) vsAiMode = true;
-  if (restartBtn) restartBtn.textContent = vsAiMode ? 'Реванш' : 'Новая игра';
+  updateRestartLabel();
   roomColors = { p1: null, p2: null };
   if (state && Array.isArray(state.players)) {
     for (const player of state.players) {
@@ -2932,11 +3250,15 @@ socket.on('game_start', (payload) => {
   updateFog({ reset: true });
   // Ступень J1: понятная строка журнала вместо дампа state.
   const firstTurn = turnName(state && state.currentPlayerId);
-  const modeNote = vsAiMode ? ' (против ИИ)' : '';
+  const modeNote = vsAiMode ? t('log.vsAiNote') : '';
   if (payload.restarted) {
-    log(`Реванш: новая партия${modeNote}, первый ход — ${firstTurn}`, undefined, 'event');
+    log(t('log.gameStartedRestart', { mode: modeNote, firstTurn }), undefined, 'event');
   } else {
-    log(`Партия началась${modeNote}: вы — ${myPlayerId}, первый ход — ${firstTurn}`, undefined, 'event');
+    log(
+      t('log.gameStarted', { mode: modeNote, player: myPlayerId, firstTurn }),
+      undefined,
+      'event'
+    );
   }
   renderAll();
 });
@@ -2956,8 +3278,8 @@ socket.on('state_sync', (payload) => {
   // Ступень J1: человеческая строка журнала.
   log(
     payload.state.phase === 'gameOver'
-      ? 'Состояние восстановлено: игра окончена'
-      : `Состояние восстановлено: ход — ${turnName(payload.state.currentPlayerId)}`,
+      ? t('log.stateGameOver')
+      : t('log.stateTurn', { turn: turnName(payload.state.currentPlayerId) }),
     undefined,
     'event'
   );
@@ -2977,12 +3299,26 @@ socket.on('state_update', (payload) => {
   const nextTurn = turnName(payload.state.currentPlayerId);
   const botActions = Array.isArray(payload.botActions) ? payload.botActions : [];
   if (botActions.length > 0) {
-    log(`Ход ИИ: ${actionsPhrase(botActions)} · теперь ходит ${nextTurn}`, undefined, 'event');
+    // Ступень L1: русская ветка — прежний шаблон J1 (его ждёт старый статический тест),
+    // английская — из словаря i18n.
+    log(
+      getLanguage() === 'ru'
+        ? `Ход ИИ: ${actionsPhrase(botActions)} · теперь ходит ${nextTurn}`
+        : t('log.botTurn', { actions: actionsPhrase(botActions), next: nextTurn }),
+      undefined,
+      'event'
+    );
   } else {
-    log(`Ход: ${actionPhrase(payload.lastAction)} · теперь ходит ${nextTurn}`, undefined, 'event');
+    log(
+      getLanguage() === 'ru'
+        ? `Ход: ${actionPhrase(payload.lastAction)} · теперь ходит ${nextTurn}`
+        : t('log.turn', { action: actionPhrase(payload.lastAction), next: nextTurn }),
+      undefined,
+      'event'
+    );
   }
   if (payload.finalBattle && Array.isArray(payload.finalBattle.actions)) {
-    log(`Финальный удар: ${actionsPhrase(payload.finalBattle.actions)}`, undefined, 'event');
+    log(t('log.finalBlow', { actions: actionsPhrase(payload.finalBattle.actions) }), undefined, 'event');
   }
 
   // Ступень E (E3): финальный удар боя (победа над нейтралом). Сервер прислал снимок боя
@@ -3010,7 +3346,7 @@ socket.on('state_update', (payload) => {
 socket.on('battle_started', (payload) => {
   if (!state || !payload || !payload.battle) return;
   state = { ...state, battle: payload.battle };
-  log('Начался бой', undefined, 'event');
+  log(t('log.battleStarted'), undefined, 'event');
   renderAll();
 });
 
@@ -3027,7 +3363,10 @@ socket.on('battle_update', (payload) => {
   // Ступень J1: человеческая строка боя (раунд + что произошло).
   const battleActions = Array.isArray(payload.actions) ? payload.actions : [];
   log(
-    `Бой, раунд ${payload.battle.round}: ${actionsPhrase(battleActions) || 'без изменений'}`,
+    t('log.battleRound', {
+      round: payload.battle.round,
+      actions: actionsPhrase(battleActions) || t('battle.noChanges'),
+    }),
     undefined,
     'event'
   );
@@ -3051,14 +3390,14 @@ socket.on('game_over', (payload) => {
     (winnerId === 'neutral' && Boolean(finalState) && finalState.currentPlayerId !== myPlayerId);
 
   // Ступень J1: человеческий итог партии; финальный удар — отдельной строкой.
-  let overText = 'Игра окончена';
-  if (iWon) overText = 'Игра окончена: победа!';
-  else if (winnerId === 'neutral') overText = 'Игра окончена: поражение от монстров';
-  else if (winnerId) overText = 'Игра окончена: победа соперника';
+  let overText = t('log.gameOverBase');
+  if (iWon) overText = t('log.gameOverWin');
+  else if (winnerId === 'neutral') overText = t('log.gameOverMonsters');
+  else if (winnerId) overText = t('log.gameOverOpponent');
   log(overText, undefined, 'event');
   const finalActions = finalBattle && Array.isArray(finalBattle.actions) ? finalBattle.actions : [];
   if (finalActions.length > 0) {
-    log(`Финальный удар: ${actionsPhrase(finalActions)}`, undefined, 'event');
+    log(t('log.finalBlow', { actions: actionsPhrase(finalActions) }), undefined, 'event');
   }
 
   // Оверлей победы/поражения — после анимации финального удара (или сразу, если её нет).
@@ -3071,16 +3410,17 @@ socket.on('game_over', (payload) => {
     }
     // Ступень F3: gameOver — туман снимается полностью для обоих игроков.
     updateFog();
+    gameOverIWon = iWon;
     if (gameOverTextEl) {
-      gameOverTextEl.textContent = iWon ? 'Игра окончена: победа!' : 'Игра окончена: поражение';
+      gameOverTextEl.textContent = t(iWon ? 'gameOver.win' : 'gameOver.lose');
     }
     gameOverEl.style.display = '';
     if (iWon) {
       playSfx('win');
-      showBanner('Победа!', 'win');
+      showBanner(t('banner.win'), 'win');
     } else {
       playSfx('lose');
-      showBanner('Поражение', 'lose');
+      showBanner(t('banner.lose'), 'lose');
     }
     if (state) {
       renderAll();
@@ -3107,7 +3447,12 @@ socket.on('action_rejected', (payload) => {
   playSfx('reject');
   const reason = payload && payload.reason ? payload.reason : 'unknown';
   // Ступень J1: в журнал и тост — человеческий текст; технический код остаётся в консоли.
+  // Ступень L1: текст хранится функцией () => rejectMessage(...), чтобы тост и подсказка
+  // пересчитывались при смене языка.
+  const phase = state && state.phase;
   const message = rejectMessage(reason, { phase: state && state.phase });
+  const messageFn = () => rejectMessage(reason, { phase });
+  toastSpec = messageFn;
   log(message, undefined, 'reject');
   showToast(message);
   console.log('[reject]', reason);
@@ -3115,24 +3460,24 @@ socket.on('action_rejected', (payload) => {
   if (!lobbyOpen) return;
   pendingColor = null;
   if (reason === 'color_taken') {
-    setLobbyHint('Этот цвет уже занят соперником — выберите другой.');
+    setLobbyHint(() => t('lobby.colorTaken'));
   } else if (reason === 'room_already_started' || reason === 'room_full') {
     // H3: код комнаты остаётся в поле, ?room= убираем из адреса, сообщение не перетирается.
     const rejectedRoom = roomId || normalizeRoomCode(lobbyCodeInput ? lobbyCodeInput.value : '');
-    const message = roomRejectedMessage(reason, rejectedRoom);
+    const rejectionFn = () =>
+      roomRejectedMessage(reason, rejectedRoom) ||
+      t(reason === 'room_full' ? 'lobby.roomFull' : 'lobby.roomStarted');
     roomId = '';
     joinedRoomId = '';
     if (lobbyCodeInput && rejectedRoom) lobbyCodeInput.value = rejectedRoom;
     updateRoomLabel();
     renderLobby();
-    showLobbyRejection(
-      message || (reason === 'room_full' ? 'Комната заполнена.' : 'Партия в этой комнате уже идёт.')
-    );
+    showLobbyRejection(rejectionFn);
     clearRoomQuery();
   } else if (reason === 'roomId is required') {
-    setLobbyHint('Введите код комнаты.');
+    setLobbyHint(() => t('lobby.enterCode'));
   } else {
-    setLobbyHint(message);
+    setLobbyHint(messageFn);
   }
   renderLobbyPalette();
 });
@@ -3140,7 +3485,7 @@ socket.on('action_rejected', (payload) => {
 socket.on('disconnect', (reason) => {
   joinedRoomId = '';
   console.log('[socket] disconnected', reason);
-  log('Соединение с сервером потеряно');
+  log(t('log.disconnected'));
 });
 
 // ---------------------------------------------------------------------------
@@ -3161,6 +3506,60 @@ if (soundToggleBtn) {
 // Autoplay policy: AudioContext можно создать только после жеста пользователя
 document.addEventListener('pointerdown', () => unlockAudio(), true);
 document.addEventListener('keydown', () => unlockAudio(), true);
+
+// ---------------------------------------------------------------------------
+// Ступень L1: переключение языка RU / EN без перезагрузки
+// ---------------------------------------------------------------------------
+
+function updateRestartLabel() {
+  if (!restartBtn) return;
+  if (getLanguage() === 'ru') {
+    // Ступень L1: русская ветка — прежняя строка (её проверяет старый статический тест).
+    restartBtn.textContent = vsAiMode ? 'Реванш' : 'Новая игра';
+  } else {
+    restartBtn.textContent = t(vsAiMode ? 'gameOver.rematch' : 'gameOver.newGame');
+  }
+}
+
+// Полная перерисовка локализованных подписей и динамики при смене языка.
+function refreshLanguage() {
+  applyStaticLanguage();
+  updateRoomLabel();
+  updateSoundButton();
+  updateRestartLabel();
+  lastOrderKey = null;
+  lastHeroViewKey = null;
+  renderLobby();
+  refreshLobbyHint();
+  refreshToast();
+  if (gameOver && gameOverEl && gameOverEl.style.display !== 'none' && gameOverTextEl) {
+    gameOverTextEl.textContent = t(gameOverIWon ? 'gameOver.win' : 'gameOver.lose');
+  }
+  if (state) {
+    renderAll();
+  } else {
+    renderStatus();
+    renderBattleOrder();
+    renderHeroPanel();
+    renderRewardPanel();
+  }
+}
+
+const langSwitchEl = document.getElementById('lang-switch');
+if (langSwitchEl) {
+  langSwitchEl.addEventListener('click', (event) => {
+    const btn =
+      event.target && typeof event.target.closest === 'function'
+        ? event.target.closest('[data-lang]')
+        : null;
+    if (!btn) return;
+    const lang = btn.dataset ? btn.dataset.lang : btn.getAttribute('data-lang');
+    if (!lang) return;
+    playSfx('click');
+    const applied = setLanguage(lang);
+    if (applied === lang) refreshLanguage();
+  });
+}
 
 window.tbsDebug = {
   get sfxLog() {
@@ -3222,12 +3621,24 @@ window.tbsDebug = {
   get rulesOpen() {
     return isRulesOpen();
   },
+  // Ступень L1: текущий язык интерфейса и переключение (для живого смоука/тестов).
+  get lang() {
+    return getLanguage();
+  },
+  setLang(lang) {
+    const applied = setLanguage(lang);
+    if (applied === lang) refreshLanguage();
+    return applied;
+  },
 };
 
+// Ступень L1: статические подписи интерфейса — на выбранном языке до первой отрисовки.
+applyStaticLanguage();
+updateRestartLabel();
 
 // Ступень G4: стартовый экран лобби (без ?room=... — форма, с ?room=... — блок ожидания).
 setLobbyOpen(true);
-if (roomId) showLobbyHint(`Комната ${roomId}: ожидание соперника…`);
+if (roomId) showWaitingRoomHint();
 
 // Ступень G3: буферы канв под DPR и подписка на ресайз/смену DPR (до первой отрисовки).
 syncCanvasBuffers();

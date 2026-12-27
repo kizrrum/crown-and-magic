@@ -9,6 +9,7 @@ import { cellFog, FOG_STATE } from './fog.js';
 import { paletteForPlayer, playerPaletteMap } from './player_colors.js';
 import { applyCanvasScale, canvasScaleOf } from './canvas_scale.js';
 import { MAP_TILE_SIZE, VIEW_WIDTH, VIEW_HEIGHT, clampCamera } from './render_map.js';
+import { t } from './i18n.js';
 
 // Ступень G3/H3: логические размеры канв панели героя (атрибуты width/height в index.html
 // остаются такими же; буфер может быть увеличен под devicePixelRatio в client.js).
@@ -295,7 +296,7 @@ function drawMinimapPlaceholder(ctx, width, height) {
   ctx.font = 'bold 11px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('Ожидание', width / 2, height / 2);
+  ctx.fillText(t('turn.waiting'), width / 2, height / 2);
   ctx.restore();
 }
 

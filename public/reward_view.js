@@ -4,6 +4,9 @@
 // (server/engine.js: CHEST_GOLD_REWARD, CHEST_LEVEL_REWARD, state.pendingReward);
 // здесь — только отображение и UI-подсказки.
 
+// Ступень L1: подписи награды — из общего словаря i18n (ru по умолчанию).
+import { t } from './i18n.js';
+
 // UI-хинт: синхронно с CHEST_GOLD_REWARD / CHEST_LEVEL_REWARD в server/engine.js
 // (источник истины — сервер; значения из pendingReward имеют приоритет).
 export const CHEST_GOLD_HINT = 300;
@@ -17,8 +20,8 @@ function placeholderView(playerId, pending) {
     playerId: playerId || null,
     gold: CHEST_GOLD_HINT,
     levels: CHEST_LEVEL_HINT,
-    goldText: `Золото (+${CHEST_GOLD_HINT})`,
-    levelText: `Опыт (+${CHEST_LEVEL_HINT} уровень)`,
+    goldText: t('reward.gold', { gold: CHEST_GOLD_HINT }),
+    levelText: t('reward.level', { levels: CHEST_LEVEL_HINT }),
   };
 }
 
@@ -60,7 +63,7 @@ export function getRewardView(state, myPlayerId) {
     playerId: owner,
     gold,
     levels,
-    goldText: `Золото (+${gold})`,
-    levelText: `Опыт (+${levels} уровень)`,
+    goldText: t('reward.gold', { gold }),
+    levelText: t('reward.level', { levels }),
   };
 }

@@ -250,6 +250,8 @@ main {
 .topbar-right {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 10px;
 }
 
@@ -1146,6 +1148,55 @@ button[title]:disabled {
   outline-offset: 2px;
 }
 
+/* Ступень L1: переключатель языка RU / EN в шапке */
+
+.lang-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background: #2a3027;
+  border: 1px solid #4a5342;
+  border-radius: 8px;
+}
+
+.lang-btn {
+  min-width: 30px;
+  height: 26px;
+  padding: 0 7px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  color: #a9b39b;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.12s, color 0.12s, transform 0.06s;
+}
+
+.lang-btn:hover {
+  color: #e8e4d8;
+  background: #343b30;
+}
+
+.lang-btn:active {
+  transform: translateY(1px);
+}
+
+.lang-btn[aria-pressed="true"] {
+  color: #1f241c;
+  background: #ffd866;
+  border-color: #ffd866;
+}
+
+.lang-btn:focus-visible {
+  outline: 2px solid #ffd866;
+  outline-offset: 2px;
+}
+
 .modal {
   position: fixed;
   inset: 0;
@@ -1380,6 +1431,13 @@ body.battle-phase #action-bar {
   #rules-btn {
     padding: 5px 10px;
     font-size: 12px;
+  }
+
+  .lang-btn {
+    min-width: 26px;
+    height: 24px;
+    padding: 0 6px;
+    font-size: 11px;
   }
 
   main {

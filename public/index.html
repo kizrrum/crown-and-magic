@@ -15,6 +15,11 @@
       <!-- Ступень J2: экран правил доступен и в лобби, и во время партии (шапка всегда видна) -->
       <button id="rules-btn" type="button" title="Правила игры">Правила</button>
       <button id="sound-toggle" type="button" aria-pressed="true" title="Звук вкл/выкл">🔊</button>
+      <!-- Ступень L1: переключатель языка интерфейса (мгновенно, без перезагрузки; выбор в localStorage cm:lang) -->
+      <span id="lang-switch" class="lang-switch" role="group" aria-label="Язык интерфейса">
+        <button id="lang-ru" class="lang-btn" type="button" data-lang="ru" aria-pressed="true" lang="ru" title="Русский">RU</button>
+        <button id="lang-en" class="lang-btn" type="button" data-lang="en" aria-pressed="false" lang="en" title="English">EN</button>
+      </span>
       <span id="room-label">комната: —</span>
     </div>
   </header>
