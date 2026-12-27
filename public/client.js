@@ -212,6 +212,8 @@ const lobbyInviteLinkEl = document.getElementById('lobby-invite-link');
 const lobbyCopyBtn = document.getElementById('lobby-copy-invite');
 const lobbyPaletteEl = document.getElementById('lobby-palette');
 const lobbyHintEl = document.getElementById('lobby-hint');
+// Ступень K1: плашка статистики партий внизу лобби
+const lobbyStatsEl = document.getElementById('lobby-stats');
 const gameOverTextEl = document.getElementById('game-over-text');
 const restartBtn = document.getElementById('restart-btn');
 
@@ -2536,6 +2538,29 @@ let lobbyNotice = '';            // H3: текст отказа комнаты, 
 let vsAiMode = false;
 const DEFAULT_LOBBY_HINT = 'Выберите цвет знамени и создайте комнату или войдите по коду.';
 
+// Ступень K1: статистика партий внизу лобби (stats_update при подключении и после партии).
+let lobbyStats = { totalFinished: 0, pvpFinished: 0, aiHumanWins: 0, aiBotWins: 0, activeRooms: 0 };
+
+// Безопасное целое для плашки: мусор и отрицательные значения показываем как 0.
+function statsCount(value) {
+  return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+}
+
+// Текст плашки: «Сыграно партий: X · Побед над ИИ: Y · Активных комнат: Z».
+function formatLobbyStats(snapshot) {
+  const s = snapshot && typeof snapshot === 'object' ? snapshot : {};
+  return (
+    `Сыграно партий: ${statsCount(s.totalFinished)} · ` +
+    `Побед над ИИ: ${statsCount(s.aiHumanWins)} · ` +
+    `Активных комнат: ${statsCount(s.activeRooms)}`
+  );
+}
+
+function renderLobbyStats() {
+  if (!lobbyStatsEl) return;
+  lobbyStatsEl.textContent = formatLobbyStats(lobbyStats);
+}
+
 // Общая подсказка лобби. Пока показан отказ комнаты (lobbyNotice), она не перетирает его.
 function setLobbyHint(text) {
   if (lobbyNotice) return;
@@ -2583,6 +2608,7 @@ function renderLobby() {
     if (lobbyInviteLinkEl) lobbyInviteLinkEl.value = link;
   }
   renderLobbyPalette();
+  renderLobbyStats();
 }
 
 // Палитра: свой цвет подсвечен, цвет соперника заблокирован (disabled).
@@ -2845,6 +2871,13 @@ socket.on('room_joined', (payload) => {
   if (lobbyOpen) renderLobby();
   renderStatus();
   renderHeroPanel();
+});
+
+// Ступень K1: статистика партий — сервер шлёт stats_update при подключении
+// и после завершения любой партии (totalFinished, aiHumanWins, activeRooms, …).
+socket.on('stats_update', (payload) => {
+  if (payload && typeof payload === 'object') lobbyStats = payload;
+  renderLobbyStats();
 });
 
 // Ступень G4: цвета знамён комнаты (палитра лобби: свой подсвечен, чужой заблокирован).
@@ -3168,6 +3201,10 @@ window.tbsDebug = {
   // Ступень G4: состояние лобби (комната, ожидание, цвета) для живого смоука.
   get lobby() {
     return { roomId, open: lobbyOpen, waiting: lobbyWaiting, colors: roomColors, pendingColor, vsAi: vsAiMode };
+  },
+  // Ступень K1: статистика партий в плашке лобби (для живого смоука).
+  get stats() {
+    return lobbyStats;
   },
   // Ступень G3: масштабы буферов канв (буфер / логический размер) для живого смоука.
   get canvasScale() {

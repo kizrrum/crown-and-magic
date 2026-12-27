@@ -10,6 +10,7 @@ const persistence = require('./persistence');
 const engine = require('./engine');
 const battleLogic = require('./battle');
 const aiTurn = require('./ai_turn');
+const stats = require('./stats');
 
 const PORT = process.env.PORT || 3000;
 const ANIMATION_TIMEOUT_MS = 3000; // страховочный таймаут снятия animationLock
@@ -27,6 +28,34 @@ const io = new Server(server);
 app.get('/health', (req, res) => {
   res.status(200).json({ status: 'ok' });
 });
+
+// Ступень K1: лёгкий снимок статистики партий для лобби и мониторинга.
+app.get('/api/stats', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.status(200).json(statsPayload());
+});
+
+// Снимок статистики: счётчики из stats.js + число комнат в памяти прямо сейчас.
+function statsPayload() {
+  return { ...stats.getStats(), activeRooms: rooms.listRooms().length };
+}
+
+// Ступень K1: завершённая партия учитывается ровно один раз (room.statsRecorded).
+// После записи в data/stats.json всем подключённым уходит stats_update.
+function recordGameOver(room) {
+  if (!room || !room.state || room.state.phase !== 'gameOver') return false;
+  if (room.statsRecorded) return false;
+  room.statsRecorded = true;
+  const vsAi = room.vsAi === true;
+  const human = vsAi ? room.players.find((p) => !p.isAi) : null;
+  stats.recordGame({
+    vsAi,
+    winnerId: room.state.winnerId,
+    humanId: human ? human.id : undefined,
+  });
+  io.emit('stats_update', statsPayload());
+  return true;
+}
 
 // Статика: /public
 app.use(express.static(path.join(__dirname, '..', 'public')));
@@ -150,6 +179,7 @@ function emitBotEvent(room, event) {
       state: event.state,
       finalBattle: event.finalBattle,
     });
+    recordGameOver(room);
     return;
   }
 
@@ -218,6 +248,8 @@ function runBot(roomId) {
 
 io.on('connection', (socket) => {
   console.log(`[socket] connected: ${socket.id}`);
+  // Ступень K1: лобби сразу получает актуальную статистику (включая activeRooms).
+  socket.emit('stats_update', statsPayload());
 
   // Клиент → Сервер: join_room { roomId, sessionId?, vsAi? }
   // sessionId (ступень A) — идентификатор сессии клиента (sessionStorage).
@@ -347,6 +379,7 @@ io.on('connection', (socket) => {
     if (room.state.phase === 'gameOver') {
       io.to(roomId).emit('game_over', { winnerId: room.state.winnerId, state: room.state });
       console.log('[action] game_over room=' + roomId + ' winner=' + room.state.winnerId);
+      recordGameOver(room);
     } else {
       io.to(roomId).emit('state_update', {
         state: room.state,
@@ -448,6 +481,7 @@ io.on('connection', (socket) => {
           finalBattle,
         });
         console.log('[battle] game_over room=' + roomId + ' winner=' + room.state.winnerId);
+        recordGameOver(room);
       } else {
         // Победа над нейтралом: герой на тайле монстра
         io.to(roomId).emit('state_update', {
@@ -570,6 +604,8 @@ io.on('connection', (socket) => {
       reject(result.error);
       return;
     }
+    // Ступень K1: новая партия в той же комнате учитывается в статистике отдельно.
+    room.statsRecorded = false;
     persistence.markDirty();
     io.to(roomId).emit('game_start', { state: room.state, restarted: true });
     // Ступень I3: после «Новой игры / Реванша» в AI-комнате ход снова за p1;
@@ -608,6 +644,11 @@ const restored = persistence.init({
     process.env.SNAPSHOT_DEBOUNCE_MS !== undefined
       ? Number(process.env.SNAPSHOT_DEBOUNCE_MS)
       : undefined,
+  disabled: process.env.SNAPSHOT_DISABLED === '1',
+});
+// Ступень K1: статистика завершённых партий (data/stats.json; при SNAPSHOT_DISABLED=1 — только память).
+stats.init({
+  filePath: process.env.STATS_PATH,
   disabled: process.env.SNAPSHOT_DISABLED === '1',
 });
 // После рестарта все восстановленные игроки считаются отключёнными: если за GRACE_MS
