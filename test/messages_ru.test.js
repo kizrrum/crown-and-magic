@@ -140,11 +140,11 @@ describe('J1: словарь отказов (messages_ru.js)', () => {
     }
   });
 
-  it('в бою too_far уточняется (отряд ходит на 3 клетки), остальные причины те же', () => {
+  it('в бою too_far уточняется (у каждого отряда своя дальность хода), остальные причины те же', () => {
     const mapText = ru.rejectMessage('too_far');
     const battleText = ru.rejectMessage('too_far', { phase: 'battle' });
     assert.equal(mapText, 'Слишком далеко (максимум 5 клеток)');
-    assert.match(battleText, /3 клетки/);
+    assert.match(battleText, /за один ход/);
     assert.notEqual(battleText, mapText);
     assert.equal(hasLatin(battleText), false);
     assert.equal(

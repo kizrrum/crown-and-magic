@@ -460,13 +460,13 @@ test('messages_ru: rejectMessage переводит все причины отк
     assert.ok(enText.length > 0);
   }
 
-  // Боевая формулировка too_far (3 клетки) и обычная (5 клеток).
+  // Боевая формулировка too_far (без числа: у кавалерии дальность 5) и обычная (5 клеток).
   assert.equal(msg.rejectMessage('too_far', { phase: 'battle' }), msg.BATTLE_REJECT_MESSAGES.too_far);
   assert.equal(msg.rejectMessage('too_far'), msg.REJECT_MESSAGES.too_far);
   const battleEn = msg.rejectMessage('too_far', { phase: 'battle', lang: 'en' });
   assert.equal(battleEn, i18n.DICTIONARIES.en['rejectBattle.too_far']);
   assert.equal(CYRILLIC.test(battleEn), false);
-  assert.match(battleEn, /3/);
+  assert.match(battleEn, /in one turn/);
 
   // Неизвестная причина и устойчивость к некорректным options.
   assert.equal(msg.rejectMessage('nope'), msg.UNKNOWN_REJECT_MESSAGE);
