@@ -9,8 +9,10 @@ export const DEFAULT_UNIT_RANGE = 1; // фолбэк дальности атак
 export const BATTLE_MOVE_ANIM_MS = 200; // плавное перемещение юнита в бою
 export const ATTACK_ANIM_MS = 300; // выпад 50 + 100 мс и «-N» 300 мс (ближний бой)
 export const RANGED_ANIM_MS = 340; // выстрел: полёт стрелы + урон
-export const SPELL_ANIM_MS = 380; // заклинание: полёт файрбола + урон
+export const SPELL_ANIM_MS = 380; // заклинание: полёт файрбола/молнии + урон
 export const HEAL_ANIM_MS = 360; // ступень E5: лечение — зелёные искры и «+N» над своим стеком
+export const HASTE_ANIM_MS = 360; // M3: ускорение — золотое кольцо, искры и подпись над стеком
+export const PROC_ANIM_MS = 320; // M1: «Удача! ×1.5» / «Боевой дух!» — вписаны в бюджет финального удара
 // Бюджет финального удара (ступень E): анимация финального удара + последующий
 // animation_complete должны укладываться в 400 мс, чтобы не тормозить animationLock
 // (страховочный таймаут на сервере — 3000 мс).
@@ -77,16 +79,16 @@ export function directionTo(from, to) {
 }
 
 /**
- * Diff двух BattleState: перемещения юнитов, попадания (урон или гибель стека)
- * и лечение (ступень E5: count вырос).
+ * Diff двух BattleState: перемещения юнитов, попадания (урон или гибель стека),
+ * лечение (ступень E5: count вырос) и ускорение (M3: moveRange/initiative выросли).
  * Чистая функция: входные объекты только читаются.
  *
  * @param {object} prevBattle
  * @param {object} nextBattle
- * @returns {{ moves: Array<object>, hits: Array<object>, heals: Array<object> }}
+ * @returns {{ moves: Array<object>, hits: Array<object>, heals: Array<object>, hastes: Array<object> }}
  */
 export function diffBattle(prevBattle, nextBattle) {
-  const diff = { moves: [], hits: [], heals: [] };
+  const diff = { moves: [], hits: [], heals: [], hastes: [] };
   if (!prevBattle || !nextBattle) return diff;
 
   const nextById = new Map((nextBattle.units || []).map((u) => [u.id, u]));
@@ -150,6 +152,25 @@ export function diffBattle(prevBattle, nextBattle) {
     }
   }
 
+  // M3: ускорение — выросли скорость и/или инициатива (остальные баффы статы не меняют)
+  for (const oldUnit of prevUnits) {
+    const newUnit = nextById.get(oldUnit.id);
+    if (!newUnit) continue;
+    const oldMove = Number.isInteger(oldUnit.moveRange) ? oldUnit.moveRange : 0;
+    const newMove = Number.isInteger(newUnit.moveRange) ? newUnit.moveRange : 0;
+    const oldInit = Number.isInteger(oldUnit.initiative) ? oldUnit.initiative : 0;
+    const newInit = Number.isInteger(newUnit.initiative) ? newUnit.initiative : 0;
+    if (newMove > oldMove || newInit > oldInit) {
+      diff.hastes.push({
+        unitId: oldUnit.id,
+        owner: oldUnit.owner,
+        pos: { x: newUnit.pos.x, y: newUnit.pos.y },
+        moveDelta: newMove - oldMove,
+        initiativeDelta: newInit - oldInit,
+      });
+    }
+  }
+
   return diff;
 }
 
@@ -161,15 +182,18 @@ export function diffBattle(prevBattle, nextBattle) {
  * @param {object} nextBattle - BattleState после действия
  * @param {Array<object>} actions - действия (игрок + авто-нейтралы)
  * @returns {{
- *   diff: { moves: Array<object>, hits: Array<object>, heals: Array<object> },
- *   hitMeta: Map<string, { actorId: string, kind: 'melee'|'ranged'|'spell' }>,
+ *   diff: { moves: Array<object>, hits: Array<object>, heals: Array<object>, hastes: Array<object> },
+ *   hitMeta: Map<string, { actorId: string, kind: 'melee'|'ranged'|'spell'|'lightning' }>,
  *   healMeta: Map<string, { actorId: string, kind: 'heal' }>,
- *   projectiles: Array<{ fromX: number, fromY: number, toX: number, toY: number, kind: 'arrow'|'spell' }>,
+ *   projectiles: Array<{ fromX: number, fromY: number, toX: number, toY: number, kind: 'arrow'|'spell'|'lightning' }>,
  *   hasHits: boolean,
  *   hasMoves: boolean,
  *   hasHeals: boolean,
+ *   hasHastes: boolean,
  *   hasRangedFx: boolean,
  *   hasRetaliation: boolean,
+ *   procs: Array<{ unitId: string, owner: string, pos: {x:number,y:number}, kind: 'luck'|'morale' }>,
+ *   hasProcs: boolean,
  * }}
  */
 export function planBattleTransition(prevBattle, nextBattle, actions) {
@@ -187,7 +211,8 @@ export function planBattleTransition(prevBattle, nextBattle, actions) {
     if (!action) continue;
     let kind = 'melee';
     if (action.type === 'spell') {
-      kind = 'spell';
+      // M3: «Молния» рисуется синей ломаной, «Огненный шар» — прежним файрболом
+      kind = action.spell === 'lightning' ? 'lightning' : 'spell';
     } else {
       const actor = prevById.get(action.unitId) || nextById.get(action.unitId);
       const range = actor && Number.isInteger(actor.range) ? actor.range : DEFAULT_UNIT_RANGE;
@@ -210,7 +235,7 @@ export function planBattleTransition(prevBattle, nextBattle, actions) {
       fromY: (actor.pos.y + 0.5) * BATTLE_CELL_SIZE,
       toX: (hit.pos.x + 0.5) * BATTLE_CELL_SIZE,
       toY: (hit.pos.y + 0.5) * BATTLE_CELL_SIZE,
-      kind: meta.kind === 'spell' ? 'spell' : 'arrow',
+      kind: meta.kind === 'lightning' ? 'lightning' : meta.kind === 'spell' ? 'spell' : 'arrow',
     });
   }
 
@@ -234,16 +259,33 @@ export function planBattleTransition(prevBattle, nextBattle, actions) {
     hasRetaliation = true;
   }
 
+  // M1: серверные флаги проки. Клиент не бросает кубики — только показывает события.
+  const procs = [];
+  for (const action of actionList) {
+    if (!action || typeof action !== 'object') continue;
+    const luck = action.luck === true;
+    const morale = action.morale === true;
+    if (!luck && !morale) continue;
+    const actor = nextById.get(action.unitId) || prevById.get(action.unitId);
+    if (!actor) continue;
+    const pos = { x: actor.pos.x, y: actor.pos.y };
+    if (luck) procs.push({ unitId: actor.id, owner: actor.owner, pos, kind: 'luck' });
+    if (morale) procs.push({ unitId: actor.id, owner: actor.owner, pos, kind: 'morale' });
+  }
+
   return {
     diff,
     hitMeta,
     healMeta,
     projectiles,
+    procs,
     hasHits: diff.hits.length > 0,
     hasMoves: diff.moves.length > 0,
     hasHeals: diff.heals.length > 0,
+    hasHastes: diff.hastes.length > 0,
     hasRangedFx,
     hasRetaliation,
+    hasProcs: procs.length > 0,
   };
 }
 
@@ -256,12 +298,16 @@ export function battleTransitionDurationMs(plan) {
 
   let duration;
   if (!plan.hasHits) {
-    duration = plan.hasHeals ? HEAL_ANIM_MS : BATTLE_MOVE_ANIM_MS;
+    duration = plan.hasHeals ? HEAL_ANIM_MS : plan.hasHastes ? HASTE_ANIM_MS : BATTLE_MOVE_ANIM_MS;
   } else if (plan.hasRangedFx) {
-    duration = plan.projectiles.some((p) => p.kind === 'spell') ? SPELL_ANIM_MS : RANGED_ANIM_MS;
+    const hasCast = plan.projectiles.some((p) => p.kind === 'spell' || p.kind === 'lightning');
+    duration = hasCast ? SPELL_ANIM_MS : RANGED_ANIM_MS;
   } else {
     duration = ATTACK_ANIM_MS;
   }
-  return plan.hasHeals ? Math.max(duration, HEAL_ANIM_MS) : duration;
+  if (plan.hasHeals) duration = Math.max(duration, HEAL_ANIM_MS);
+  if (plan.hasHastes) duration = Math.max(duration, HASTE_ANIM_MS);
+  if (plan.hasProcs) duration = Math.max(duration, PROC_ANIM_MS);
+  return duration;
 }
 

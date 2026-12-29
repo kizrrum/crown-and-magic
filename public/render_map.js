@@ -320,6 +320,60 @@ function drawChest(ctx, px, py) {
   ctx.fillRect(px + 12, py + 11, 3, 1.5);
 }
 
+// M2: древнее святилище — каменная арка с бирюзовой руной. Чистая отрисовка без Math.random.
+function drawShrine(ctx, px, py) {
+  // тень
+  ctx.fillStyle = COLORS.heroShadow;
+  ctx.beginPath();
+  ctx.ellipse(px + 16, py + 27.5, 12, 3, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // основание
+  ctx.fillStyle = '#59646a';
+  ctx.fillRect(px + 5, py + 23, 22, 4);
+  ctx.fillStyle = '#3f484d';
+  ctx.fillRect(px + 7, py + 26, 18, 2);
+
+  // колонны
+  ctx.fillStyle = '#8d999d';
+  ctx.fillRect(px + 7, py + 12, 5, 12);
+  ctx.fillRect(px + 20, py + 12, 5, 12);
+  ctx.fillStyle = '#b9c4c4';
+  ctx.fillRect(px + 8, py + 13, 2, 10);
+  ctx.fillRect(px + 21, py + 13, 2, 10);
+  ctx.fillStyle = '#626d72';
+  ctx.fillRect(px + 7, py + 20, 5, 4);
+  ctx.fillRect(px + 20, py + 20, 5, 4);
+
+  // арка и фронтон
+  ctx.fillStyle = '#758186';
+  ctx.beginPath();
+  ctx.moveTo(px + 6, py + 13);
+  ctx.lineTo(px + 16, py + 6);
+  ctx.lineTo(px + 26, py + 13);
+  ctx.lineTo(px + 26, py + 16);
+  ctx.lineTo(px + 6, py + 16);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#a9b5b5';
+  ctx.beginPath();
+  ctx.moveTo(px + 9, py + 13);
+  ctx.lineTo(px + 16, py + 9);
+  ctx.lineTo(px + 16, py + 13);
+  ctx.closePath();
+  ctx.fill();
+
+  // светящаяся руна в проёме
+  ctx.fillStyle = '#37d6c8';
+  ctx.beginPath();
+  ctx.arc(px + 16, py + 19, 3.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#d6fff8';
+  ctx.fillRect(px + 15.2, py + 16.8, 1.6, 4.4);
+  ctx.fillStyle = '#1b7f7a';
+  ctx.fillRect(px + 13.8, py + 18.4, 4.4, 1.2);
+}
+
 // Город (ступень F2): замок в тайле 32×32 — зубчатые стены, ворота с решёткой,
 // две башни с коническими крышами и флажками, донжон с золотым знаменем.
 function drawTown(ctx, px, py) {
@@ -813,6 +867,9 @@ function drawMapStatic(ctx, state, playerPalettes) {
       } else if (tile.object === 'chest') {
         // H2: сундук сокровищ (после открытия object становится null — рисуется обычная трава)
         drawChest(ctx, px, py);
+      } else if (tile.object === 'shrine') {
+        // M2: древнее святилище с постоянным артефактом
+        drawShrine(ctx, px, py);
       }
 
     }

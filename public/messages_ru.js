@@ -41,6 +41,8 @@ export const REJECT_MESSAGES = Object.freeze({
   no_target: 'Неподходящая цель',
   out_of_range: 'Цель вне зоны атаки',
   unknown_spell: 'Неизвестное заклинание',
+  mage_guild_required: 'Нужна Гильдия магов',
+  already_hasted: 'Этот отряд уже ускорен',
   not_enough_mana: 'Недостаточно маны',
   auto_play_loop: 'Слишком много ходов подряд — попробуйте ещё раз',
   // Комната и лобби (rooms.js / server.js)
@@ -85,6 +87,7 @@ export function rejectMessage(reason, options = {}) {
 export const ACTION_PHRASES = Object.freeze({
   end_turn: 'Ход завершён',
   build_barracks: 'Построена казарма',
+  build_mage_guild: 'Построена Гильдия магов',
   recruit_pikeman: 'Нанят пикинёр',
   recruit_archer: 'Нанят стрелок',
   recruit_cavalry: 'Нанята кавалерия',
@@ -123,30 +126,42 @@ export function actionPhrase(action, options = {}) {
   const lang = options && options.lang;
   if (!action || typeof action !== 'object') return t('action.unknown', {}, lang);
   const type = typeof action.type === 'string' ? action.type : '';
+  let text;
   switch (type) {
     case 'move_hero':
-      return validCoords(action.to)
+      text = validCoords(action.to)
         ? t('action.moveHeroTo', { x: action.to.x, y: action.to.y }, lang)
         : t('action.move_hero', {}, lang);
+      break;
     case 'move':
-      return validCoords(action.to)
+      text = validCoords(action.to)
         ? t('action.moveTo', { x: action.to.x, y: action.to.y }, lang)
         : t('action.move', {}, lang);
+      break;
     case 'choose_chest_reward':
-      if (action.reward === 'level') return t('action.rewardLevel', {}, lang);
-      if (action.reward === 'gold') return t('action.rewardGold', {}, lang);
-      return t('action.reward', {}, lang);
+      if (action.reward === 'level') text = t('action.rewardLevel', {}, lang);
+      else if (action.reward === 'gold') text = t('action.rewardGold', {}, lang);
+      else text = t('action.reward', {}, lang);
+      break;
     case 'choose_color':
-      return own(COLOR_NAMES_RU, action.color)
+      text = own(COLOR_NAMES_RU, action.color)
         ? t('action.colorChosen', { color: t('colorName.' + action.color, {}, lang) }, lang)
         : t('action.choose_color', {}, lang);
+      break;
     case 'spell':
-      if (action.spell === 'fireball') return t('action.spellFireball', {}, lang);
-      if (action.spell === 'heal') return t('action.spellHeal', {}, lang);
-      return t('action.spell', {}, lang);
+      if (action.spell === 'fireball') text = t('action.spellFireball', {}, lang);
+      else if (action.spell === 'heal') text = t('action.spellHeal', {}, lang);
+      else if (action.spell === 'lightning') text = t('action.spellLightning', {}, lang);
+      else if (action.spell === 'haste') text = t('action.spellHaste', {}, lang);
+      else text = t('action.spell', {}, lang);
+      break;
     default:
-      return own(ACTION_PHRASES, type) ? t('action.' + type, {}, lang) : t('action.unknown', {}, lang);
+      text = own(ACTION_PHRASES, type) ? t('action.' + type, {}, lang) : t('action.unknown', {}, lang);
   }
+  // M1: серверные флаги проки добавляются к фразе действия в журнале.
+  if (action.luck === true) text += ` · ${t('battle.luck', {}, lang)}`;
+  if (action.morale === true) text += ` · ${t('battle.morale', {}, lang)}`;
+  return text;
 }
 
 /**
@@ -166,6 +181,7 @@ export const TOAST_DURATION_MS = 2500;
 // Цены для подсказок «умных» кнопок — синхронно с server/engine.js
 // (BARRACKS_COST, RECRUIT_PIKEMAN_COST, RECRUIT_ARCHER_COST, RECRUIT_CAVALRY_COST, RECRUIT_MAGE_COST).
 export const BARRACKS_COST_HINT = 200;
+export const MAGE_GUILD_COST_HINT = 250;
 export const RECRUIT_COSTS = Object.freeze({
   pikeman: 50,
   archer: 100,
@@ -228,12 +244,30 @@ export function barracksBlockHint({ player, baseHint = '', lang } = {}) {
   return '';
 }
 
+/**
+ * M3: подсказка кнопке «Построить Гильдию магов»: казарма / уже построена / золото / '' — можно.
+ * @param {{ player?: object, baseHint?: string, lang?: string }} ctx
+ * @returns {string}
+ */
+export function mageGuildBlockHint({ player, baseHint = '', lang } = {}) {
+  if (baseHint) return baseHint;
+  const hasBarracks = Boolean(player && player.hasBarracks);
+  if (!hasBarracks) return t('reject.barracks_required', {}, lang);
+  if (player.hasMageGuild === true) return t('hint.mageGuildBuilt', {}, lang);
+  const gold = player && typeof player.gold === 'number' ? player.gold : 0;
+  if (gold < MAGE_GUILD_COST_HINT) {
+    return t('hint.notEnoughGold', { cost: MAGE_GUILD_COST_HINT }, lang);
+  }
+  return '';
+}
+
 // Русские подписи кнопок (id → текст). client.js применяет их при загрузке (applyRussianLabels):
 // для #recruit-cavalry и #recruit-mage это обязательно — их английский текст в index.html
 // закреплён старым test/new_units.test.js, а видимая подпись должна быть русской.
 export const BUTTON_LABELS = Object.freeze({
   'end-turn': 'Завершить ход',
   'build-barracks': 'Построить казарму (-200)',
+  'build-mage-guild': 'Построить Гильдию магов (-250)',
   'recruit-pikeman': 'Нанять пикинёра (-50)',
   'recruit-archer': 'Нанять стрелка (-100)',
   'recruit-cavalry': 'Нанять кавалерию (-150)',

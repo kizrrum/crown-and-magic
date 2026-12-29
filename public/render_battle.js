@@ -60,6 +60,11 @@ const COLORS = {
   spellEnemyFill: 'rgba(255, 154, 60, 0.16)',
   spellAlly: 'rgba(120, 232, 138, 0.95)',
   spellAllyFill: 'rgba(120, 232, 138, 0.16)',
+  // M3: «Молния» — синие цели/разряд, «Ускорение» — золотистые
+  spellLightning: 'rgba(110, 190, 255, 0.95)',
+  spellLightningFill: 'rgba(110, 190, 255, 0.16)',
+  spellHaste: 'rgba(255, 214, 102, 0.95)',
+  spellHasteFill: 'rgba(255, 214, 102, 0.16)',
   hoverAlly: 'rgba(120, 232, 138, 0.9)',
   hoverAllyFill: 'rgba(120, 232, 138, 0.16)',
   bowWood: '#c58a4a',
@@ -261,6 +266,7 @@ function ensureBattleBackground(battle, scale = 1) {
  *   fx.unitPos = { [unitId]: {x, y} } — дробные позиции юнитов для плавного перемещения;
  *   fx.offsets = { [unitId]: {dx, dy} } — пиксельное смещение (выпад при атаке);
  *   fx.floaters = [{ x, y, text, alpha, color?, size? }] — всплывающий текст урона;
+ *   fx.flashes = [{ x, y, radius, alpha }] — золотые вспышки Удачи (ступень M1);
  *   fx.hideHints = true — не рисовать подсветку доступных клеток и врагов во время анимации;
  *   fx.hoverTile = { x, y, attack?, ally? } — клетка под курсором (UI-хинт; ally — цель лечения);
  *   fx.spellTargets = { kind: 'enemy'|'ally', ids: [unitId] } — цели выбранного заклинания (ступень E5);
@@ -317,8 +323,18 @@ export function renderBattle(canvas, battle, myPlayerId, fx = {}) {
   if (myTurnHints && spellTargets) {
     const ally = spellTargets.kind === 'ally';
     const ids = new Set(spellTargets.ids);
-    ctx.fillStyle = ally ? COLORS.spellAllyFill : COLORS.spellEnemyFill;
-    ctx.strokeStyle = ally ? COLORS.spellAlly : COLORS.spellEnemy;
+    let fillStyle = ally ? COLORS.spellAllyFill : COLORS.spellEnemyFill;
+    let strokeStyle = ally ? COLORS.spellAlly : COLORS.spellEnemy;
+    // M3: у заклинаний 2-го круга свои цвета подсветки целей
+    if (spellTargets.spell === 'lightning') {
+      fillStyle = COLORS.spellLightningFill;
+      strokeStyle = COLORS.spellLightning;
+    } else if (spellTargets.spell === 'haste') {
+      fillStyle = COLORS.spellHasteFill;
+      strokeStyle = COLORS.spellHaste;
+    }
+    ctx.fillStyle = fillStyle;
+    ctx.strokeStyle = strokeStyle;
     ctx.lineWidth = 3;
     for (const unit of battle.units) {
       if (!ids.has(unit.id)) continue;
@@ -405,7 +421,51 @@ export function renderBattle(canvas, battle, myPlayerId, fx = {}) {
       if (t <= 0) continue;
       const px = proj.fromX + (proj.toX - proj.fromX) * t;
       const py = proj.fromY + (proj.toY - proj.fromY) * t;
-      if (proj.kind === 'spell') {
+      if (proj.kind === 'lightning') {
+        // M3: «Молния» — синяя ломаная с яркой сердцевиной; зигзаги детерминированы
+        // координатами и прогрессом (без Math.random).
+        const dx = px - proj.fromX;
+        const dy = py - proj.fromY;
+        const dist = Math.hypot(dx, dy) || 1;
+        const nx = -dy / dist;
+        const ny = dx / dist;
+        const segs = 6;
+        const phase = Math.floor(t * 24);
+        const pts = [[proj.fromX, proj.fromY]];
+        for (let i = 1; i < segs; i++) {
+          const u = i / segs;
+          const off = (hash2(i, phase, Math.round(dist)) - 0.5) * 16;
+          pts.push([proj.fromX + dx * u + nx * off, proj.fromY + dy * u + ny * off]);
+        }
+        pts.push([px, py]);
+        const traceBolt = () => {
+          ctx.beginPath();
+          ctx.moveTo(pts[0][0], pts[0][1]);
+          for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+          ctx.stroke();
+        };
+        ctx.save();
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = 'rgba(70, 150, 255, 0.4)';
+        ctx.lineWidth = 8;
+        traceBolt();
+        ctx.strokeStyle = '#7cc4ff';
+        ctx.lineWidth = 3;
+        traceBolt();
+        ctx.strokeStyle = '#f0faff';
+        ctx.lineWidth = 1.4;
+        traceBolt();
+        const grad = ctx.createRadialGradient(px, py, 1, px, py, 14);
+        grad.addColorStop(0, 'rgba(240, 250, 255, 0.95)');
+        grad.addColorStop(0.45, 'rgba(110, 190, 255, 0.7)');
+        grad.addColorStop(1, 'rgba(70, 150, 255, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(px, py, 14, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else if (proj.kind === 'spell') {
         const grad = ctx.createRadialGradient(px, py, 1, px, py, 15);
         grad.addColorStop(0, 'rgba(255, 244, 190, 0.95)');
         grad.addColorStop(0.45, 'rgba(255, 150, 60, 0.75)');
@@ -432,6 +492,34 @@ export function renderBattle(canvas, battle, myPlayerId, fx = {}) {
         ctx.beginPath();
         ctx.arc(px, py, 2.5, 0, Math.PI * 2);
         ctx.fill();
+      }
+    }
+  }
+
+  // 5c. Ступень M1: золотая вспышка Удачи поверх строя
+  if (Array.isArray(anim.flashes)) {
+    for (const flash of anim.flashes) {
+      if (!flash) continue;
+      const alpha = flash.alpha === undefined ? 1 : Math.max(0, Math.min(1, flash.alpha));
+      if (alpha <= 0) continue;
+      const radius = Math.max(1, Number(flash.radius) || 20);
+      const grad = ctx.createRadialGradient(flash.x, flash.y, 1, flash.x, flash.y, radius);
+      grad.addColorStop(0, `rgba(255, 248, 190, ${0.95 * alpha})`);
+      grad.addColorStop(0.45, `rgba(255, 214, 102, ${0.7 * alpha})`);
+      grad.addColorStop(1, 'rgba(255, 190, 60, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(flash.x, flash.y, radius, 0, Math.PI * 2);
+      ctx.fill();
+      // M3: «Ускорение» — золотое кольцо поверх мягкой вспышки
+      if (flash.kind === 'haste') {
+        ctx.save();
+        ctx.strokeStyle = `rgba(255, 224, 138, ${0.9 * alpha})`;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(flash.x, flash.y, radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
       }
     }
   }

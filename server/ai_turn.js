@@ -24,9 +24,10 @@ const BOT_PLAYER_ID = ai.AI_PLAYER_ID; // 'p2'
  *
  * @param {object} state - GameState
  * @param {string} [playerId] - сторона бота ('p2')
+ * @param {{ battleRules?: 'base' | 'm1' }} [options] - M1: профиль создаваемых боёв
  * @returns {{ ok: boolean, events: object[], reason?: string }}
  */
-function advanceBotTurn(state, playerId = BOT_PLAYER_ID) {
+function advanceBotTurn(state, playerId = BOT_PLAYER_ID, options = {}) {
   if (!state || typeof state !== 'object') {
     return { ok: true, events: [] };
   }
@@ -40,7 +41,7 @@ function advanceBotTurn(state, playerId = BOT_PLAYER_ID) {
       return { ok: true, events: [] };
     }
 
-    const res = ai.runAiAdventureTurn(state, playerId);
+    const res = ai.runAiAdventureTurn(state, playerId, options);
     if (!res.ok) {
       return { ok: false, reason: res.reason, events: [] };
     }

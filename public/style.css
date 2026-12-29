@@ -148,6 +148,7 @@ main {
 #end-turn,
 #wait-btn,
 #build-barracks,
+#build-mage-guild,
 #recruit-pikeman {
   min-height: 36px;
   padding: 8px 18px;
@@ -167,6 +168,7 @@ main {
 #end-turn:hover:not(:disabled),
 #wait-btn:hover:not(:disabled),
 #build-barracks:hover:not(:disabled),
+#build-mage-guild:hover:not(:disabled),
 #recruit-pikeman:hover:not(:disabled) {
   background: #e3ecd2;
 }
@@ -174,6 +176,7 @@ main {
 #end-turn:active:not(:disabled),
 #wait-btn:active:not(:disabled),
 #build-barracks:active:not(:disabled),
+#build-mage-guild:active:not(:disabled),
 #recruit-pikeman:active:not(:disabled) {
   transform: translateY(1px);
   box-shadow: 0 1px 0 #7f8c6d;
@@ -182,6 +185,7 @@ main {
 #end-turn:focus-visible,
 #wait-btn:focus-visible,
 #build-barracks:focus-visible,
+#build-mage-guild:focus-visible,
 #recruit-pikeman:focus-visible {
   outline: 2px solid #ffd866;
   outline-offset: 2px;
@@ -190,6 +194,7 @@ main {
 #end-turn:disabled,
 #wait-btn:disabled,
 #build-barracks:disabled,
+#build-mage-guild:disabled,
 #recruit-pikeman:disabled {
   opacity: 0.42;
   cursor: not-allowed;
@@ -384,7 +389,9 @@ main {
 #recruit-archer,
 #spell-btn,
 #defend-btn,
-#heal-btn {
+#heal-btn,
+#lightning-btn,
+#haste-btn {
   min-height: 36px;
   padding: 8px 18px;
   font-family: inherit;
@@ -403,6 +410,8 @@ main {
 #recruit-archer:hover:not(:disabled),
 #spell-btn:hover:not(:disabled),
 #heal-btn:hover:not(:disabled),
+#lightning-btn:hover:not(:disabled),
+#haste-btn:hover:not(:disabled),
 #defend-btn:hover:not(:disabled) {
   background: #e3ecd2;
 }
@@ -410,6 +419,8 @@ main {
 #recruit-archer:active:not(:disabled),
 #spell-btn:active:not(:disabled),
 #heal-btn:active:not(:disabled),
+#lightning-btn:active:not(:disabled),
+#haste-btn:active:not(:disabled),
 #defend-btn:active:not(:disabled) {
   transform: translateY(1px);
   box-shadow: 0 1px 0 #7f8c6d;
@@ -418,6 +429,8 @@ main {
 #recruit-archer:focus-visible,
 #spell-btn:focus-visible,
 #heal-btn:focus-visible,
+#lightning-btn:focus-visible,
+#haste-btn:focus-visible,
 #defend-btn:focus-visible {
   outline: 2px solid #ffd866;
   outline-offset: 2px;
@@ -426,6 +439,8 @@ main {
 #recruit-archer:disabled,
 #spell-btn:disabled,
 #heal-btn:disabled,
+#lightning-btn:disabled,
+#haste-btn:disabled,
 #defend-btn:disabled {
   opacity: 0.42;
   cursor: not-allowed;
@@ -444,6 +459,19 @@ main {
   background: #a8e6a0;
   border-color: #4f8f47;
   box-shadow: 0 0 12px rgba(140, 232, 130, 0.45);
+}
+
+/* M3: «Молния» — синяя подсветка, «Ускорение» — золотистая */
+#lightning-btn.spell-btn--active {
+  background: #9bcfff;
+  border-color: #3d70aa;
+  box-shadow: 0 0 12px rgba(90, 170, 255, 0.55);
+}
+
+#haste-btn.spell-btn--active {
+  background: #ffe08a;
+  border-color: #b98a24;
+  box-shadow: 0 0 12px rgba(255, 214, 102, 0.55);
 }
 
 /* Ступень G2: кнопка «Оборона» — стальной оттенок, чтобы не путать с заклинаниями */
@@ -780,6 +808,48 @@ main {
   font-size: 13px;
 }
 
+/* M2: полученные артефакты в панели героя */
+.hero-artifacts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.hero-artifacts[hidden] {
+  display: none;
+}
+
+.hero-artifacts-title {
+  color: #c9d3b8;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.hero-artifact {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px 7px;
+  background: #172622;
+  border: 1px solid #2f6e68;
+  border-left: 3px solid #37d6c8;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.hero-artifact-name {
+  color: #d6fff8;
+  font-weight: 600;
+}
+
+.hero-artifact-effect {
+  color: #9fb8b3;
+  font-size: 11px;
+}
+
 .army-row {
   display: flex;
   align-items: center;
@@ -906,6 +976,12 @@ main {
 .legend-dot--chest {
   background: #b07a34;
   box-shadow: inset 0 0 0 2px #ffd866;
+}
+
+/* M2: святилище на миникарте */
+.legend-dot--shrine {
+  background: #37d6c8;
+  box-shadow: inset 0 0 0 2px #59646a;
 }
 
 /* H2: панель выбора награды открытого сундука (золото или уровень героя) */
@@ -1528,7 +1604,7 @@ body.battle-phase #action-bar {
     gap: 6px;
   }
 
-  /* 5 кнопок города — ровно две строки (3 + 2), чтобы высота панели была предсказуемой. */
+  /* M3: 6 кнопок города — ровно две строки (3 + 3), высота панели предсказуема. */
   #action-bar .town-controls {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));

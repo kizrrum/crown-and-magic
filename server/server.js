@@ -208,6 +208,24 @@ function emitBotEvent(room, event) {
 // тогда runBot вызывается снова (см. tryFinishAnimation / таймаут lock / реконнект).
 // Если ход человека, бой идёт на ходу его юнитов, партия окончена или человек офлайн —
 // бот ничего не делает.
+// M1: профиль боя комнаты. Старые клиенты/комнаты без rulesVersion остаются на base.
+function battleOptionsFor(room) {
+  return { battleRules: room && room.rulesVersion === 1 ? 'm1' : 'base' };
+}
+
+// M1: флаги Удачи/Боевого духа — только серверный вывод. Клиентские значения отбрасываются
+// ещё до применения действия, в том числе в base-комнатах (там проки не существуют).
+function cleanBattleAction(action) {
+  if (!action || typeof action !== 'object') return action;
+  const hasLuck = Object.prototype.hasOwnProperty.call(action, 'luck');
+  const hasMorale = Object.prototype.hasOwnProperty.call(action, 'morale');
+  if (!hasLuck && !hasMorale) return action;
+  const clean = { ...action };
+  delete clean.luck;
+  delete clean.morale;
+  return clean;
+}
+
 function runBot(roomId) {
   const room = rooms.getRoom(roomId);
   if (!room || room.vsAi !== true || !room.state) return;
@@ -217,7 +235,11 @@ function runBot(roomId) {
   if (!human || !human.connected) return; // человек офлайн — бот ждёт возврата
 
   for (let step = 0; step < MAX_AI_CHAIN; step++) {
-    const res = aiTurn.advanceBotTurn(room.state);
+    // base-комнаты идут прежним путём (без опций); m1 передаёт профиль явно.
+    const res =
+      room.rulesVersion === 1
+        ? aiTurn.advanceBotTurn(room.state, undefined, battleOptionsFor(room))
+        : aiTurn.advanceBotTurn(room.state);
     if (!res.ok) {
       console.log(`[ai] stop room=${roomId} reason=${res.reason}`);
       return;
@@ -261,6 +283,7 @@ io.on('connection', (socket) => {
     const sessionId =
       payload && typeof payload.sessionId === 'string' ? payload.sessionId : undefined;
     const vsAi = Boolean(payload && payload.vsAi === true);
+    const rulesVersion = payload && payload.rulesVersion === 1 ? 1 : 0;
 
     if (!roomId) {
       console.log(`[lobby] rejected join room= socket=${socket.id} reason=roomId is required`);
@@ -278,7 +301,11 @@ io.on('connection', (socket) => {
       }
     }
 
-    const result = rooms.joinRoom(roomId, socket.id, sessionId, { vsAi });
+    // base-комнаты идут прежним путём (без rulesVersion); m1 передаёт профиль явно.
+    const result =
+      rulesVersion === 1
+        ? rooms.joinRoom(roomId, socket.id, sessionId, { vsAi, rulesVersion: 1 })
+        : rooms.joinRoom(roomId, socket.id, sessionId, { vsAi });
     if (result.error) {
       console.log(`[lobby] rejected join room=${roomId} socket=${socket.id} reason=${result.error}`);
       socket.emit('action_rejected', { reason: result.error });
@@ -364,7 +391,7 @@ io.on('connection', (socket) => {
     }
 
     // d) правила — только в engine.applyAction
-    const result = engine.applyAction(room.state, player.id, action);
+    const result = engine.applyAction(room.state, player.id, action, battleOptionsFor(room));
     if (!result.ok) {
       reject(result.reason);
       return;
@@ -434,7 +461,8 @@ io.on('connection', (socket) => {
     }
 
     // e) правила боя — только в battle.applyBattleAction
-    const result = battleLogic.applyBattleAction(room.state.battle, player.id, action);
+    const safeAction = cleanBattleAction(action);
+    const result = battleLogic.applyBattleAction(room.state.battle, player.id, safeAction);
     if (!result.ok) {
       reject(result.reason);
       return;
@@ -443,6 +471,7 @@ io.on('connection', (socket) => {
     let battleAfter = result.battle;
     let ended = result.ended || null;
     let neutralActions = [];
+    const appliedAction = result.action || safeAction;
 
     // f) если бой не закончился этим действием — обязательно отыгрываем ходы нейтралов
     if (!ended) {
@@ -465,7 +494,7 @@ io.on('connection', (socket) => {
       //   battle  — BattleState сразу после завершающего действия (снимок для diff-анимации);
       //   ended   — 'attacker_wins' | 'defender_wins'.
       const finalBattle = {
-        actions: [action].concat(neutralActions),
+        actions: [appliedAction].concat(neutralActions),
         battle: battleAfter,
         ended,
       };
@@ -487,7 +516,7 @@ io.on('connection', (socket) => {
         io.to(roomId).emit('state_update', {
           state: room.state,
           actionId: room.state.actionSeq,
-          lastAction: action,
+          lastAction: appliedAction,
           finalBattle,
         });
         // Это state_update: клиент отрендерит карту и пришлёт animation_complete
@@ -500,7 +529,7 @@ io.on('connection', (socket) => {
         battle: room.state.battle,
         actionId: room.state.actionSeq,
         // Ступень D: действие игрока + авто-действия нейтралов — для анимаций на клиенте
-        actions: [action].concat(neutralActions),
+        actions: [appliedAction].concat(neutralActions),
       });
       startAnimationLock(roomId, room.state.actionSeq);
     }

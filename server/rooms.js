@@ -22,16 +22,20 @@ const rooms = new Map();
  * @param {string} roomId
  * @param {string} socketId
  * @param {string} [sessionId] - идентификатор сессии клиента (sessionStorage); опционален
- * @param {{ vsAi?: boolean }} [options] - ступень I3: vsAi: true — комната против бота
+ * @param {{ vsAi?: boolean, rulesVersion?: number }} [options] - vsAi: комната против бота;
+ *   rulesVersion: 1 — M1-правила боёв (Удача/Боевой дух), иначе base
  * @returns {{ room: object, playerId: string, waiting: boolean, reconnected: boolean } | { error: string }}
  */
 function joinRoom(roomId, socketId, sessionId, options = {}) {
   const vsAi = Boolean(options && options.vsAi === true);
+  const rulesVersion = options && options.rulesVersion === 1 ? 1 : 0;
   let room = rooms.get(roomId);
   if (!room) {
     room = { roomId, players: [], started: false, state: null };
     rooms.set(roomId, room);
   }
+  // M1 включается только по явному запросу нового клиента; старые комнаты/тесты — base.
+  if (rulesVersion === 1 && !room.started && !room.state) room.rulesVersion = 1;
 
   const sid = typeof sessionId === 'string' && sessionId !== '' ? sessionId : null;
 
@@ -202,6 +206,7 @@ function exportRooms() {
       }),
     };
     if (room.vsAi === true) entry.vsAi = true;
+    if (room.rulesVersion === 1) entry.rulesVersion = 1;
     out.push(entry);
   }
   return out;
@@ -298,6 +303,7 @@ function importRooms(list) {
     };
     // Ступень I3: признак AI-комнаты восстанавливается (по флагу или по участнику-боту).
     if (item.vsAi === true || players.some((p) => p.isAi === true)) restoredRoom.vsAi = true;
+    if (item.rulesVersion === 1) restoredRoom.rulesVersion = 1;
     rooms.set(roomId, restoredRoom);
     restored += 1;
   }

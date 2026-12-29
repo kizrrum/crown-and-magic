@@ -38,6 +38,11 @@ const COLORS = {
   // H2: сундук сокровищ на миникарте
   chestWood: '#8a5a2b',
   chestShade: '#5a3a1a',
+  // M2: древнее святилище на миникарте
+  shrineStone: '#9aa7a8',
+  shrineDark: '#566166',
+  shrineGlow: '#37d6c8',
+  shrineGlowLight: '#d6fff8',
   neutral: '#6b7268',
   white: '#ffffff',
   heroShadow: 'rgba(0, 0, 0, 0.35)',
@@ -441,6 +446,34 @@ export function renderMinimap(canvas, state, myPlayerId, fx = {}) {
       ctx.fillRect(px + tw * 0.22, py + th * 0.34, tw * 0.56, th * 0.1);
       ctx.fillStyle = COLORS.goldLight;
       ctx.fillRect(px + tw * 0.46, py + th * 0.48, tw * 0.08, th * 0.12);
+      if (cell === FOG_STATE.explored) {
+        ctx.fillStyle = COLORS.fogVeil;
+        ctx.fillRect(px, py, tw, th);
+      }
+      continue;
+    }
+
+    if (tile.object === 'shrine') {
+      // M2: каменная арка с бирюзовой руной; в explored — под вуалью, в unseen не попадает
+      const sx = px + tw * 0.22;
+      const sy = py + th * 0.3;
+      ctx.fillStyle = COLORS.shrineStone;
+      ctx.fillRect(sx, sy + th * 0.22, tw * 0.12, th * 0.48);
+      ctx.fillRect(px + tw * 0.66, sy + th * 0.22, tw * 0.12, th * 0.48);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy + th * 0.24);
+      ctx.lineTo(px + tw * 0.5, sy);
+      ctx.lineTo(px + tw * 0.78, sy + th * 0.24);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = COLORS.shrineDark;
+      ctx.fillRect(px + tw * 0.26, py + th * 0.78, tw * 0.48, th * 0.1);
+      ctx.fillStyle = COLORS.shrineGlow;
+      ctx.beginPath();
+      ctx.arc(px + tw * 0.5, py + th * 0.56, tw * 0.13, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = COLORS.shrineGlowLight;
+      ctx.fillRect(px + tw * 0.47, py + th * 0.45, tw * 0.06, th * 0.22);
       if (cell === FOG_STATE.explored) {
         ctx.fillStyle = COLORS.fogVeil;
         ctx.fillRect(px, py, tw, th);

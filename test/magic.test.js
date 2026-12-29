@@ -89,8 +89,8 @@ function p1VsGoblin() {
 }
 
 describe('E5: заклинания героя (SPELLS, server/battle.js)', () => {
-  it('в таблице два заклинания: fireball (3 маны, 3 урона, враг) и heal (2 маны, +2, свой стек)', () => {
-    assert.deepEqual(Object.keys(SPELLS).sort(), ['fireball', 'heal']);
+  it('в таблице базовые заклинания fireball (3 маны, 3 урона, враг) и heal (2 маны, +2, свой стек); M3 добавляет lightning и haste', () => {
+    assert.deepEqual(Object.keys(SPELLS).sort(), ['fireball', 'haste', 'heal', 'lightning']);
     assert.deepEqual(SPELLS.fireball, { cost: 3, damage: 3, target: 'enemy' });
     assert.deepEqual(SPELLS.heal, { cost: 2, heal: 2, target: 'ally' });
     assert.equal(START_MANA, 9);

@@ -60,6 +60,8 @@ const SERVER_REASONS = [
   'no_target',
   'out_of_range',
   'unknown_spell',
+  'mage_guild_required',
+  'already_hasted',
   'not_enough_mana',
   'auto_play_loop',
 ];

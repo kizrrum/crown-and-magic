@@ -33,6 +33,7 @@ const MINE_INCOME = 100; // gold за каждую захваченную шах
 const MOVE_RANGE = 5;    // максимальное расстояние одного хода героя по манхэттену
 const MAX_MOVE_POINTS = 8; // запас очков перемещения героя на один ход (восстанавливается в end_turn)
 const BARRACKS_COST = 200;         // стоимость постройки казармы (build_barracks)
+const MAGE_GUILD_COST = 250;       // M3: стоимость Гильдии магов (build_mage_guild)
 const RECRUIT_PIKEMAN_COST = 50;   // стоимость найма одного пикинёра (recruit_pikeman)
 const RECRUIT_ARCHER_COST = 100;   // ступень D: стоимость найма одного стрелка (recruit_archer)
 const RECRUIT_CAVALRY_COST = 150;  // H1: стоимость найма одного кавалериста (recruit_cavalry)
@@ -78,6 +79,19 @@ const CHEST_TILES = [
   { x: 10, y: 5 },  // центральный сундук (северо-запад)
   { x: 13, y: 12 }, // центральный сундук (юго-восток)
 ];
+
+// Ступень M2: древние святилища (object: shrine) — 2 зеркальные пары на свободной траве.
+// Каждое святилище герой может посетить один раз; награда выдаётся по фиксированному порядку.
+const SHRINE_TILES = [
+  { x: 6, y: 2 },
+  { x: 17, y: 15 },
+  { x: 4, y: 8 },
+  { x: 19, y: 9 },
+];
+
+// Фиксированный порядок получения артефактов (без Math.random).
+const ARTIFACT_IDS = ['blade', 'shield', 'boots', 'amulet'];
+const ARTIFACT_BOOTS_BONUS = 2;
 
 // Нейтральные монстры (object: monster), ступень D:
 //   { x, y, type, count }  — одиночный монстр: type — тип юнита (goblin | archer);
@@ -145,6 +159,27 @@ const MONSTER_TILES = [
   },
 ];
 
+// Ступень M2: нормализация артефактов героя. Старые снапшоты без полей возвращают пустой список.
+function heroArtifactsOf(hero) {
+  const raw = hero && Array.isArray(hero.artifacts) ? hero.artifacts : [];
+  return ARTIFACT_IDS.filter((id) => raw.includes(id));
+}
+
+function heroHasArtifact(hero, artifactId) {
+  return heroArtifactsOf(hero).includes(artifactId);
+}
+
+// Сапоги скороходы повышают максимум очков хода только этому герою (8 → 10).
+function heroMaxMovePoints(hero) {
+  return MAX_MOVE_POINTS + (heroHasArtifact(hero, 'boots') ? ARTIFACT_BOOTS_BONUS : 0);
+}
+
+function heroHasVisitedShrine(hero, tileIndex) {
+  return Boolean(
+    hero && Array.isArray(hero.visitedShrines) && hero.visitedShrines.includes(tileIndex)
+  );
+}
+
 /**
  * Начальное состояние игры для комнаты.
  * Возвращает новый plain-объект ровно по схеме GameState.
@@ -182,6 +217,11 @@ function createInitialState(roomId) {
   // H2: сундуки — object 'chest' без владельца и охраны
   for (const pos of CHEST_TILES) {
     tileAt(pos.x, pos.y).object = 'chest';
+  }
+
+  // M2: святилища — object 'shrine' без новых полей тайла
+  for (const pos of SHRINE_TILES) {
+    tileAt(pos.x, pos.y).object = 'shrine';
   }
 
   for (const m of MONSTER_TILES) {
@@ -255,9 +295,17 @@ function createInitialState(roomId) {
  * @param {object} state - GameState
  * @param {string} playerId - p1 | p2
  * @param {object} action - Action
+ * @param {{ battleRules?: 'base' | 'm1' }} [options] - M1: профиль создаваемого боя (по умолчанию base)
  * @returns {{ ok: true, state: object } | { ok: false, reason: string }}
  */
-function applyAction(state, playerId, action) {
+function battleRulesOf(options) {
+  if (!options || typeof options !== 'object') return battleLogic.BATTLE_PROFILES.BASE;
+  return options.battleRules === 'm1' || options.rules === 'm1' || options.rulesVersion === 1
+    ? battleLogic.BATTLE_PROFILES.M1
+    : battleLogic.BATTLE_PROFILES.BASE;
+}
+
+function applyAction(state, playerId, action, options = {}) {
   // a) фаза
   if (state.phase !== 'adventure') {
     return { ok: false, reason: 'wrong_phase' };
@@ -290,12 +338,17 @@ function applyAction(state, playerId, action) {
 
   // d) move_hero
   if (action.type === 'move_hero') {
-    return applyMoveHero(state, action.to);
+    return applyMoveHero(state, action.to, options);
   }
 
   // e) постройка казармы и найм юнитов
   if (action.type === 'build_barracks') {
     return applyBuildBarracks(state);
+  }
+
+  // M3: Гильдия магов — вторая постройка города, открывает заклинания 2-го круга.
+  if (action.type === 'build_mage_guild') {
+    return applyBuildMageGuild(state);
   }
 
   if (action.type === 'recruit_pikeman') {
@@ -373,9 +426,10 @@ function applyChooseColor(state, color) {
  *
  * @param {object} state
  * @param {{ x: number, y: number }} to
+ * @param {{ battleRules?: 'base' | 'm1' }} [options] - M1: профиль создаваемого боя
  * @returns {{ ok: true, state: object } | { ok: false, reason: string }}
  */
-function applyMoveHero(state, to) {
+function applyMoveHero(state, to, options = {}) {
   // a) координаты цели
   if (!to || typeof to !== 'object' || !Number.isInteger(to.x) || !Number.isInteger(to.y)) {
     return { ok: false, reason: 'bad_action' };
@@ -407,10 +461,10 @@ function applyMoveHero(state, to) {
     return { ok: false, reason: 'too_far' };
   }
 
-  // e) запас очков перемещения на ход (фолбэк для старых снапшотов — максимум)
+  // e) запас очков перемещения на ход (фолбэк для старых снапшотов — максимум героя)
   const remaining = Number.isInteger(hero.movePoints)
     ? Math.max(0, hero.movePoints)
-    : MAX_MOVE_POINTS;
+    : heroMaxMovePoints(hero);
   if (distance > remaining) {
     return { ok: false, reason: 'not_enough_moves' };
   }
@@ -425,7 +479,9 @@ function applyMoveHero(state, to) {
   // g) ступень D: тайл героя соперника — PvP-бой (атакует тот, кто пришёл на тайл)
   if (tile.x === otherPlayer.hero.pos.x && tile.y === otherPlayer.hero.pos.y) {
     next.phase = 'battle';
-    next.battle = battleLogic.createBattle(next, currentPlayerId, otherPlayer.id, null);
+    next.battle = battleLogic.createBattle(next, currentPlayerId, otherPlayer.id, null, {
+      rules: battleRulesOf(options),
+    });
     next.actionSeq += 1;
 
     return { ok: true, state: next };
@@ -438,7 +494,9 @@ function applyMoveHero(state, to) {
     const monsterTileIndex = y * next.map.width + x;
 
     next.phase = 'battle';
-    next.battle = battleLogic.createBattle(next, currentPlayerId, 'neutral', nextTile);
+    next.battle = battleLogic.createBattle(next, currentPlayerId, 'neutral', nextTile, {
+      rules: battleRulesOf(options),
+    });
     // Индекс тайла монстра: нужен finishBattle, чтобы убрать монстра после победы
     next.battle.monsterTileIndex = monsterTileIndex;
     next.actionSeq += 1;
@@ -481,6 +539,25 @@ function applyMoveHero(state, to) {
     };
   }
 
+  // M2: святилище — один визит на героя, следующий артефакт по фиксированному порядку.
+  // Тайл остаётся на карте, чтобы его мог посетить и второй герой.
+  if (nextTile.object === 'shrine') {
+    const shrineIndex = y * next.map.width + x;
+    const visited = Array.isArray(nextHero.visitedShrines)
+      ? nextHero.visitedShrines.slice()
+      : [];
+    if (!visited.includes(shrineIndex)) {
+      visited.push(shrineIndex);
+      nextHero.visitedShrines = visited;
+      const artifacts = heroArtifactsOf(nextHero);
+      const nextArtifact = ARTIFACT_IDS.find((id) => !artifacts.includes(id));
+      if (nextArtifact) {
+        artifacts.push(nextArtifact);
+        nextHero.artifacts = artifacts;
+      }
+    }
+  }
+
   next.actionSeq += 1;
 
   return { ok: true, state: next };
@@ -517,8 +594,9 @@ function applyEndTurn(state) {
       // Фолбэк для старых снапшотов без hero.mana — начинаем с максимума.
       const current = Number.isInteger(hero.mana) ? Math.max(0, hero.mana) : START_MANA;
       hero.mana = Math.min(START_MANA, current + MANA_REGEN);
-      // Ступень G1.1: новый запас очков перемещения только завершившему ход герою.
-      hero.movePoints = MAX_MOVE_POINTS;
+      // Ступень G1.1 / M2: новый запас очков перемещения только завершившему ход герою
+      // (с учётом Сапог скороходов: максимум этого героя может быть 10).
+      hero.movePoints = heroMaxMovePoints(hero);
     }
   }
 
@@ -558,6 +636,47 @@ function applyBuildBarracks(state) {
 
   nextPlayer.gold -= BARRACKS_COST;
   nextPlayer.hasBarracks = true;
+  next.actionSeq += 1;
+
+  return { ok: true, state: next };
+}
+
+/**
+ * M3: постройка Гильдии магов (внутренняя чистая функция).
+ * Порядок проверок: barracks_required -> already_built -> not_enough_gold.
+ * - !hasBarracks -> barracks_required;
+ * - hasMageGuild === true -> already_built;
+ * - gold < 250 -> not_enough_gold;
+ * - иначе на копии: gold -= 250, hasMageGuild = true, actionSeq += 1.
+ * Флаг ленивый: в стартовом снапшоте поля нет, отсутствие трактуется как false.
+ *
+ * @param {object} state
+ * @returns {{ ok: true, state: object } | { ok: false, reason: string }}
+ */
+function applyBuildMageGuild(state) {
+  const player = state.players.find((p) => p.id === state.currentPlayerId);
+
+  // a) сначала нужна казарма
+  if (!player.hasBarracks) {
+    return { ok: false, reason: 'barracks_required' };
+  }
+
+  // b) уже построена
+  if (player.hasMageGuild === true) {
+    return { ok: false, reason: 'already_built' };
+  }
+
+  // c) не хватает золота
+  if (player.gold < MAGE_GUILD_COST) {
+    return { ok: false, reason: 'not_enough_gold' };
+  }
+
+  // d) применяем на копии
+  const next = structuredClone(state);
+  const nextPlayer = next.players.find((p) => p.id === next.currentPlayerId);
+
+  nextPlayer.gold -= MAGE_GUILD_COST;
+  nextPlayer.hasMageGuild = true;
   next.actionSeq += 1;
 
   return { ok: true, state: next };
@@ -844,10 +963,19 @@ module.exports = {
   CHEST_GOLD_REWARD,
   CHEST_LEVEL_REWARD,
   CHEST_REWARD_OPTIONS,
+  // M2: святилища, артефакты и максимум очков хода героя
+  SHRINE_TILES,
+  ARTIFACT_IDS,
+  ARTIFACT_BOOTS_BONUS,
+  heroArtifactsOf,
+  heroHasArtifact,
+  heroMaxMovePoints,
+  heroHasVisitedShrine,
   // I2: константы правил карты для стратегического ИИ (server/ai.js) и тестов
   MOVE_RANGE,
   MAX_MOVE_POINTS,
   BARRACKS_COST,
+  MAGE_GUILD_COST,
   RECRUIT_PIKEMAN_COST,
   RECRUIT_ARCHER_COST,
   RECRUIT_CAVALRY_COST,

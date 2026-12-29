@@ -80,6 +80,7 @@ const RU = {
   // --- Кнопки ---
   'button.endTurn': 'Завершить ход',
   'button.buildBarracks': 'Построить казарму (-200)',
+  'button.buildMageGuild': 'Построить Гильдию магов (-250)',
   'button.recruitPikeman': 'Нанять пикинёра (-50)',
   'button.recruitArcher': 'Нанять стрелка (-100)',
   'button.recruitCavalry': 'Нанять кавалерию (-150)',
@@ -88,6 +89,8 @@ const RU = {
   'button.defend': 'Оборона (+2)',
   'button.fireball': 'Огненный шар (3)',
   'button.heal': 'Лечение (2)',
+  'button.lightning': 'Молния (4)',
+  'button.haste': 'Ускорение (2)',
 
   // --- Юниты и заклинания ---
   'unit.pikeman': 'Пикинёр',
@@ -99,6 +102,8 @@ const RU = {
   'unit.goblinMonster': 'Гоблин (монстр)',
   'spell.fireball': 'Огненный шар',
   'spell.heal': 'Лечение',
+  'spell.lightning': 'Молния',
+  'spell.haste': 'Ускорение',
 
   // --- Карта, награда, бой ---
   'map.title': 'Карта приключений',
@@ -121,6 +126,9 @@ const RU = {
   'battle.manaAria': 'Мана в бою',
   'battle.spellCancelled': 'заклинание «{spell}» отменено',
   'battle.noChanges': 'без изменений',
+  'battle.luck': 'Удача! ×1.5',
+  'battle.morale': 'Боевой дух!',
+  'battle.haste': 'Ускорение!',
 
   // --- Панель героя ---
   'hero.panelAria': 'Панель героя',
@@ -149,6 +157,18 @@ const RU = {
   'map.legendTown': 'Город',
   'map.legendMonster': 'Монстр',
   'map.legendChest': 'Сундук',
+  'map.legendShrine': 'Святилище',
+  'hero.artifacts': 'Артефакты',
+  'artifact.blade': 'Клинок ярости',
+  'artifact.blade.effect': '+2 к атаке всех отрядов в бою',
+  'artifact.shield': 'Щит титана',
+  'artifact.shield.effect': '+2 к защите всех отрядов в бою',
+  'artifact.boots': 'Сапоги скороходы',
+  'artifact.boots.effect': '+2 к максимуму очков хода (10)',
+  'artifact.amulet': 'Амулет удачи и доблести',
+  'artifact.amulet.effect': '+15% к шансу Удачи и Боевого духа',
+  'shrine.found': 'Святилище: получен артефакт «{artifact}»',
+  'shrine.toast': 'Святилище дарует: {artifact}',
 
   // --- Статус и плашка хода ---
   'status.title': 'Статус',
@@ -224,6 +244,8 @@ const RU = {
   'reject.no_target': 'Неподходящая цель',
   'reject.out_of_range': 'Цель вне зоны атаки',
   'reject.unknown_spell': 'Неизвестное заклинание',
+  'reject.mage_guild_required': 'Нужна Гильдия магов',
+  'reject.already_hasted': 'Этот отряд уже ускорен',
   'reject.not_enough_mana': 'Недостаточно маны',
   'reject.auto_play_loop': 'Слишком много ходов подряд — попробуйте ещё раз',
   'reject.roomId is required': 'Введите код комнаты',
@@ -242,11 +264,13 @@ const RU = {
   'hint.reward_pending': 'Сначала выберите награду за сундук',
   'hint.not_your_turn': 'Сейчас ход соперника',
   'hint.buildBarracks': 'Сначала постройте казарму ({cost} золота)',
+  'hint.mageGuildBuilt': 'Гильдия магов уже построена',
   'hint.notEnoughGold': 'Недостаточно золота: нужно {cost}',
 
   // --- Действия журнала (ACTION_PHRASES) ---
   'action.end_turn': 'Ход завершён',
   'action.build_barracks': 'Построена казарма',
+  'action.build_mage_guild': 'Построена Гильдия магов',
   'action.recruit_pikeman': 'Нанят пикинёр',
   'action.recruit_archer': 'Нанят стрелок',
   'action.recruit_cavalry': 'Нанята кавалерия',
@@ -268,6 +292,8 @@ const RU = {
   'action.colorChosen': 'Выбран цвет: {color}',
   'action.spellFireball': 'Огненный шар',
   'action.spellHeal': 'Лечение',
+  'action.spellLightning': 'Молния',
+  'action.spellHaste': 'Ускорение',
 
   // --- Правила (#rules-modal) ---
   'rules.title': 'Правила Crown & Magic',
@@ -281,7 +307,7 @@ const RU = {
   'rules.goal5': '<b>Шахта:</b> встань героем — она становится твоей и приносит +100 золота в конце каждого твоего хода.',
   'rules.goal6': '<b>Сундук:</b> на выбор +300 золота или +1 уровень героя (каждый уровень выше первого даёт +1 к атаке и защите твоих солдат в будущих боях).',
   'rules.townTitle': 'Город и найм',
-  'rules.townIntro': 'Казарма стоит <b>200 золота</b> (одна на игрока). Без казармы нанимать нельзя; найм — в любой момент своего хода на карте, пока хватает золота.',
+  'rules.townIntro': 'Казарма стоит <b>200 золота</b> (одна на игрока). Без казармы нанимать нельзя; найм — в любой момент своего хода на карте, пока хватает золота. Гильдия магов стоит <b>250 золота</b>, строится после казармы и открывает заклинания 2-го круга.',
   'rules.colUnit': 'Юнит',
   'rules.colCost': 'Цена',
   'rules.colHp': 'Здоровье',
@@ -301,6 +327,8 @@ const RU = {
   'rules.battle7': '<b>Лечение (2 маны):</b> добавляет 2 существа своему отряду, но не больше, чем было у него в начале боя.',
   'rules.battle8': 'Мана: 9 в начале партии и максимум 9; +2 за завершение хода на карте. Остаток после боя переносится на карту.',
   'rules.battle9': 'Победа в бою: у врага не осталось отрядов. Над монстром — возврат на карту и ход продолжается; в PvP — партия окончена. Если твои отряды погибли от монстров — это поражение (в PvP победа достаётся сопернику).',
+  'rules.battle10': '<b>Гильдия магов (250 золота):</b> вторая постройка города после казармы; открывает заклинания 2-го круга.',
+  'rules.battle11': '<b>Молния (4 маны):</b> отнимает 6 существ у любого вражеского отряда. <b>Ускорение (2 маны):</b> даёт союзному отряду +2 к скорости и +2 к инициативе до конца боя (на один отряд — один раз).',
   'rules.footHint': 'Полные правила простым языком — в файле rules.md. Закрыть: ×, клик по фону или Esc.',
   'rules.ok': 'Понятно',
 
@@ -366,6 +394,7 @@ const EN = {
   // --- Buttons ---
   'button.endTurn': 'End turn',
   'button.buildBarracks': 'Build barracks (-200)',
+  'button.buildMageGuild': 'Build Mage Guild (-250)',
   'button.recruitPikeman': 'Recruit pikeman (-50)',
   'button.recruitArcher': 'Recruit archer (-100)',
   'button.recruitCavalry': 'Recruit cavalry (-150)',
@@ -374,6 +403,8 @@ const EN = {
   'button.defend': 'Defend (+2)',
   'button.fireball': 'Fireball (3)',
   'button.heal': 'Heal (2)',
+  'button.lightning': 'Lightning (4)',
+  'button.haste': 'Haste (2)',
 
   // --- Units and spells ---
   'unit.pikeman': 'Pikeman',
@@ -385,6 +416,8 @@ const EN = {
   'unit.goblinMonster': 'Goblin (monster)',
   'spell.fireball': 'Fireball',
   'spell.heal': 'Heal',
+  'spell.lightning': 'Lightning',
+  'spell.haste': 'Haste',
 
   // --- Map, reward, battle ---
   'map.title': 'Adventure map',
@@ -407,6 +440,9 @@ const EN = {
   'battle.manaAria': 'Battle mana',
   'battle.spellCancelled': 'spell “{spell}” cancelled',
   'battle.noChanges': 'no changes',
+  'battle.luck': 'Luck! ×1.5',
+  'battle.morale': 'Morale!',
+  'battle.haste': 'Haste!',
 
   // --- Hero panel ---
   'hero.panelAria': 'Hero panel',
@@ -435,6 +471,18 @@ const EN = {
   'map.legendTown': 'Town',
   'map.legendMonster': 'Monster',
   'map.legendChest': 'Chest',
+  'map.legendShrine': 'Shrine',
+  'hero.artifacts': 'Artifacts',
+  'artifact.blade': 'Blade of Fury',
+  'artifact.blade.effect': '+2 attack for all squads in battle',
+  'artifact.shield': 'Titan’s Shield',
+  'artifact.shield.effect': '+2 defense for all squads in battle',
+  'artifact.boots': 'Boots of Speed',
+  'artifact.boots.effect': '+2 max move points (10)',
+  'artifact.amulet': 'Amulet of Luck and Valour',
+  'artifact.amulet.effect': '+15% Luck and Morale chance',
+  'shrine.found': 'Shrine: received artifact “{artifact}”',
+  'shrine.toast': 'Shrine grants: {artifact}',
 
   // --- Status and turn badge ---
   'status.title': 'Status',
@@ -510,6 +558,8 @@ const EN = {
   'reject.no_target': 'Invalid target',
   'reject.out_of_range': 'Target is out of attack range',
   'reject.unknown_spell': 'Unknown spell',
+  'reject.mage_guild_required': 'The Mage Guild is required',
+  'reject.already_hasted': 'This squad is already hasted',
   'reject.not_enough_mana': 'Not enough mana',
   'reject.auto_play_loop': 'Too many moves in a row — please try again',
   'reject.roomId is required': 'Enter a room code',
@@ -528,11 +578,13 @@ const EN = {
   'hint.reward_pending': 'Choose your chest reward first',
   'hint.not_your_turn': "It's your opponent's turn",
   'hint.buildBarracks': 'Build the barracks first ({cost} gold)',
+  'hint.mageGuildBuilt': 'The Mage Guild is already built',
   'hint.notEnoughGold': 'Not enough gold: need {cost}',
 
   // --- Log actions (ACTION_PHRASES) ---
   'action.end_turn': 'Turn ended',
   'action.build_barracks': 'Barracks built',
+  'action.build_mage_guild': 'Mage Guild built',
   'action.recruit_pikeman': 'Pikeman recruited',
   'action.recruit_archer': 'Archer recruited',
   'action.recruit_cavalry': 'Cavalry recruited',
@@ -554,6 +606,8 @@ const EN = {
   'action.colorChosen': 'Color chosen: {color}',
   'action.spellFireball': 'Fireball',
   'action.spellHeal': 'Heal',
+  'action.spellLightning': 'Lightning',
+  'action.spellHaste': 'Haste',
 
   // --- Rules (#rules-modal) ---
   'rules.title': 'Crown & Magic rules',
@@ -567,7 +621,7 @@ const EN = {
   'rules.goal5': '<b>Mine:</b> move your hero onto it to capture it; it brings +100 gold at the end of each of your turns.',
   'rules.goal6': '<b>Chest:</b> choose +300 gold or +1 hero level (each level above the first gives +1 attack and defense to your soldiers in future battles).',
   'rules.townTitle': 'Town and recruitment',
-  'rules.townIntro': 'The barracks costs <b>200 gold</b> (one per player). You cannot recruit without barracks; you can recruit at any time during your turn on the map while you have enough gold.',
+  'rules.townIntro': 'The barracks costs <b>200 gold</b> (one per player). You cannot recruit without barracks; you can recruit at any time during your turn on the map while you have enough gold. The Mage Guild costs <b>250 gold</b>, is built after the barracks and unlocks second-circle spells.',
   'rules.colUnit': 'Unit',
   'rules.colCost': 'Cost',
   'rules.colHp': 'Health',
@@ -587,6 +641,8 @@ const EN = {
   'rules.battle7': '<b>Heal (2 mana):</b> adds 2 creatures to your squad, but no more than it had at the start of the battle.',
   'rules.battle8': 'Mana: 9 at the start of the game and a maximum of 9; +2 for ending a turn on the map. The remaining mana carries over from battle to the map.',
   'rules.battle9': 'Victory in battle: the enemy has no squads left. Against a monster you return to the map and your turn continues; in PvP the game is over. If monsters destroy your squads, you lose (in PvP your opponent wins).',
+  'rules.battle10': '<b>Mage Guild (250 gold):</b> the second town building after the barracks; it unlocks second-circle spells.',
+  'rules.battle11': '<b>Lightning (4 mana):</b> removes 6 creatures from any enemy squad. <b>Haste (2 mana):</b> gives an allied squad +2 speed and +2 initiative until the end of the battle (once per squad).',
   'rules.footHint': 'Full rules in plain language are in rules.md. Close: ×, backdrop click or Esc.',
   'rules.ok': 'Got it',
 };
@@ -597,6 +653,7 @@ export const DICTIONARIES = Object.freeze({ ru: Object.freeze(RU), en: Object.fr
 export const BUTTON_LABEL_KEYS = Object.freeze({
   'end-turn': 'button.endTurn',
   'build-barracks': 'button.buildBarracks',
+  'build-mage-guild': 'button.buildMageGuild',
   'recruit-pikeman': 'button.recruitPikeman',
   'recruit-archer': 'button.recruitArcher',
   'recruit-cavalry': 'button.recruitCavalry',

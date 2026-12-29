@@ -14,11 +14,54 @@ export const MINE_INCOME_HINT = 100;
 // UI-хинт: синхронно с MAX_MOVE_POINTS в server/engine.js (источник истины — сервер).
 export const MAX_MOVE_POINTS_HINT = 8;
 
+// M2: порядок и бонусы артефактов синхронны с server/engine.js (источник истины — сервер).
+export const ARTIFACT_IDS = ['blade', 'shield', 'boots', 'amulet'];
+export const ARTIFACT_BOOTS_BONUS = 2;
+
+// Нормализация артефактов героя: старые снапшоты без hero.artifacts дают пустой список.
+export function heroArtifacts(hero) {
+  const raw = hero && Array.isArray(hero.artifacts) ? hero.artifacts : [];
+  return ARTIFACT_IDS.filter((id) => raw.includes(id));
+}
+
+export function heroHasArtifact(hero, artifactId) {
+  return heroArtifacts(hero).includes(artifactId);
+}
+
+// Сапоги скороходов повышают максимум очков хода только этому герою (8 → 10).
+export function heroMaxMovePoints(hero) {
+  return MAX_MOVE_POINTS_HINT + (heroHasArtifact(hero, 'boots') ? ARTIFACT_BOOTS_BONUS : 0);
+}
+
 // Ступень G, шаг G1.3: остаток очков перемещения героя для UI и подсветки.
-// Нормализация повторяет сервер (server/engine.js): отсутствующее/нецелое — 8, отрицательное — 0.
+// Нормализация повторяет сервер (server/engine.js): отсутствующее/нецелое — максимум героя,
+// отрицательное — 0.
 export function availableMovePoints(hero) {
-  if (!hero || !Number.isInteger(hero.movePoints)) return MAX_MOVE_POINTS_HINT;
+  if (!hero || !Number.isInteger(hero.movePoints)) return heroMaxMovePoints(hero);
   return Math.max(0, hero.movePoints);
+}
+
+// M2: view-model списка артефактов для панели героя (подписи и эффекты из i18n).
+export function getHeroArtifactsView(hero) {
+  return heroArtifacts(hero).map((id) => ({
+    id,
+    label: t('artifact.' + id),
+    effect: t('artifact.' + id + '.effect'),
+  }));
+}
+
+function artifactsOfPlayer(state, playerId) {
+  if (!state || !Array.isArray(state.players)) return [];
+  const player = state.players.find((p) => p && p.id === playerId);
+  return heroArtifacts(player && player.hero);
+}
+
+// M2: какие артефакты игрок получил именно в этом обновлении состояния.
+// Для первого снимка/реконнекта (beforeState === null) уведомлений нет.
+export function newlyGainedArtifacts(beforeState, afterState, playerId) {
+  if (!beforeState) return [];
+  const before = new Set(artifactsOfPlayer(beforeState, playerId));
+  return artifactsOfPlayer(afterState, playerId).filter((id) => !before.has(id));
 }
 
 // H2: уровень героя на карте (синхронно с START_HERO_LEVEL в server/engine.js).
@@ -177,8 +220,9 @@ export function getHeroView(state, myPlayerId) {
   // в бою и после конца игры — заглушка.
   const inAdventure = state.phase === 'adventure';
   const movePoints = inAdventure ? availableMovePoints(me.hero) : null;
+  const maxMovePoints = heroMaxMovePoints(me.hero);
   const movePointsText =
-    movePoints === null ? '—' : `${movePoints}/${MAX_MOVE_POINTS_HINT}`;
+    movePoints === null ? '—' : `${movePoints}/${maxMovePoints}`;
 
   // H2: уровень героя и бонус к атаке/защите его юнитов в бою (виден в любой фазе).
   const level = me.hero ? heroLevel(me.hero) : HERO_START_LEVEL_HINT;

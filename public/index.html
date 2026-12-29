@@ -85,6 +85,8 @@
         <button id="defend-btn" type="button">Оборона (+2)</button>
         <button id="spell-btn" type="button">Огненный шар (3)</button>
         <button id="heal-btn" type="button">Лечение (2)</button>
+        <button id="lightning-btn" type="button">Молния (4)</button>
+        <button id="haste-btn" type="button">Ускорение (2)</button>
         <span class="battle-mana-wrap">
           <span id="battle-mana" class="battle-mana">Мана: —</span>
           <!-- Ступень G3: полоска маны в бою -->
@@ -100,6 +102,7 @@
         <button id="end-turn" type="button">Завершить ход</button>
         <div class="town-controls">
           <button id="build-barracks" type="button">Построить казарму (-200)</button>
+          <button id="build-mage-guild" type="button">Построить Гильдию магов (-250)</button>
           <button id="recruit-pikeman" type="button">Нанять пикинёра (-50)</button>
           <button id="recruit-archer" type="button">Нанять стрелка (-100)</button>
           <!-- J1: подписи #recruit-cavalry и #recruit-mage выставляет client.js (applyRussianLabels):
@@ -151,6 +154,8 @@
             <span id="hero-army-total" class="hero-army-total"></span>
           </div>
           <div id="hero-army" class="hero-army"><div class="army-empty">—</div></div>
+          <!-- M2: полученные артефакты (без нового id, чтобы не менять контракт id) -->
+          <div class="hero-artifacts" data-hero-artifacts hidden></div>
         </div>
         <div class="minimap-box">
           <canvas id="minimap-canvas" class="minimap-canvas" width="192" height="144" aria-label="Миникарта 24×18"></canvas>
@@ -161,6 +166,7 @@
             <span class="legend-item"><span class="legend-dot legend-dot--town"></span>Город</span>
             <span class="legend-item"><span class="legend-dot legend-dot--monster"></span>Монстр</span>
             <span class="legend-item"><span class="legend-dot legend-dot--chest"></span>Сундук</span>
+            <span class="legend-item"><span class="legend-dot legend-dot--shrine"></span>Святилище</span>
           </div>
         </div>
       </div>
@@ -213,7 +219,7 @@
 
         <section class="rules-section" id="rules-town">
           <h3>Город и найм</h3>
-          <p class="rules-text">Казарма стоит <b>200 золота</b> (одна на игрока). Без казармы нанимать нельзя; найм — в любой момент своего хода на карте, пока хватает золота.</p>
+          <p class="rules-text">Казарма стоит <b>200 золота</b> (одна на игрока). Без казармы нанимать нельзя; найм — в любой момент своего хода на карте, пока хватает золота. Гильдия магов стоит <b>250 золота</b>, строится после казармы и открывает заклинания 2-го круга.</p>
           <table class="rules-table" id="rules-units">
             <thead>
               <tr><th>Юнит</th><th>Цена</th><th>Здоровье</th><th>Урон</th><th>Атака</th><th>Защита</th><th>Скорость</th><th>Дальность</th></tr>
@@ -240,6 +246,8 @@
             <li><b>Лечение (2 маны):</b> добавляет 2 существа своему отряду, но не больше, чем было у него в начале боя.</li>
             <li>Мана: 9 в начале партии и максимум 9; +2 за завершение хода на карте. Остаток после боя переносится на карту.</li>
             <li>Победа в бою: у врага не осталось отрядов. Над монстром — возврат на карту и ход продолжается; в PvP — партия окончена. Если твои отряды погибли от монстров — это поражение (в PvP победа достаётся сопернику).</li>
+            <li><b>Гильдия магов (250 золота):</b> вторая постройка города после казармы; открывает заклинания 2-го круга.</li>
+            <li><b>Молния (4 маны):</b> отнимает 6 существ у любого вражеского отряда. <b>Ускорение (2 маны):</b> даёт союзному отряду +2 к скорости и +2 к инициативе до конца боя (на один отряд — один раз).</li>
           </ul>
         </section>
       </div>

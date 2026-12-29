@@ -20,17 +20,22 @@ const {
   monsterStacks,
   unitStats,
   SPELLS,
+  hasMageGuildInBattle,
 } = require('./battle');
 
 const {
   applyAction,
   MOVE_RANGE,
-  MAX_MOVE_POINTS,
   BARRACKS_COST,
+  MAGE_GUILD_COST,
   RECRUIT_PIKEMAN_COST,
   RECRUIT_ARCHER_COST,
   RECRUIT_CAVALRY_COST,
   RECRUIT_MAGE_COST,
+  ARTIFACT_IDS,
+  heroHasArtifact,
+  heroMaxMovePoints,
+  heroHasVisitedShrine,
 } = require('./engine');
 
 // Сторона бота по умолчанию: в PvE человек играет за p1, компьютер — за p2.
@@ -48,6 +53,9 @@ const AI_CHEST_GOLD_THRESHOLD = 200;
 
 // Ступень I2: порядок приоритета найма войск (жадно, пока хватает золота).
 const AI_RECRUIT_ORDER = ['cavalry', 'mage', 'archer', 'pikeman'];
+
+// M3: Гильдия магов строится только после казармы и найма войска — минимум 2 живых стека.
+const AI_MAGE_GUILD_MIN_STACKS = 2;
 
 // Стоимость и имя действия найма для каждого типа из AI_RECRUIT_ORDER.
 const AI_RECRUIT_COSTS = {
@@ -120,6 +128,42 @@ function pickHealTarget(allies) {
   })[0];
 }
 
+// M3: цель lightning — враг с 4..6 существами (больше, чем добивает fireball, но не больше
+// урона lightning). Приоритет: больше существ, затем ближе, затем меньший id.
+function pickLightningTarget(cur, enemies) {
+  const killable = enemies.filter(
+    (e) => e.count > SPELLS.fireball.damage && e.count <= SPELLS.lightning.damage
+  );
+  if (killable.length === 0) return null;
+  return [...killable].sort((a, b) => {
+    if (a.count !== b.count) return b.count - a.count;
+    const da = manhattan(cur.pos, a.pos);
+    const db = manhattan(cur.pos, b.pos);
+    if (da !== db) return da - db;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  })[0];
+}
+
+// M3: цель haste — союзник (не текущий юнит), который ещё не ускорен и не ходил в этом
+// раунде: +2 к скорости успеет помочь его ходу, +2 к инициативе — будущим раундам.
+// Приоритет: меньшая инициатива (слабым быстрее), затем id.
+function pickHasteTarget(cur, allies) {
+  const ready = allies.filter(
+    (u) =>
+      u.id !== cur.id &&
+      u.hasted !== true &&
+      u.hasActed !== true &&
+      u.hasMoved !== true
+  );
+  if (ready.length === 0) return null;
+  return [...ready].sort((a, b) => {
+    const ia = Number.isInteger(a.initiative) ? a.initiative : 0;
+    const ib = Number.isInteger(b.initiative) ? b.initiative : 0;
+    if (ia !== ib) return ia - ib;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  })[0];
+}
+
 // Базовая эвристика уже добивает цель обычной атакой? Тогда ману не тратим.
 function baseKillsTarget(battle, cur, action) {
   if (!action || action.type !== 'attack') return false;
@@ -133,9 +177,11 @@ function baseKillsTarget(battle, cur, action) {
 //   1) врагов нет -> wait;
 //   2) базовая эвристика нейтралов (атака в радиусе / BFS-сближение / wait);
 //   3) атака уже добивает цель — атакуем, ману не тратим;
-//   4) fireball по врагу с count <= damage (если маны хватает);
-//   5) heal по раненому своему стеку (если маны хватает);
-//   6) иначе базовое действие; wait при враге в 1-2 клетках заменяется на defend.
+//   4) lightning по врагу с 4..6 существами (только при Гильдии магов и достаточной мане);
+//   5) fireball по врагу с count <= damage (если маны хватает);
+//   6) heal по раненому своему стеку (если маны хватает);
+//   7) haste на ещё не ходивший союзный стек без ускорения (только при Гильдии магов);
+//   8) иначе базовое действие; wait при враге в 1-2 клетках заменяется на defend.
 function chooseAiAction(battle, cur) {
   const enemies = battle.units.filter((u) => u.owner !== cur.owner);
   if (enemies.length === 0) {
@@ -149,6 +195,14 @@ function chooseAiAction(battle, cur) {
   }
 
   const mana = sideMana(battle, cur.owner);
+  const hasGuild = hasMageGuildInBattle(battle, cur.owner);
+
+  if (hasGuild && mana >= SPELLS.lightning.cost) {
+    const target = pickLightningTarget(cur, enemies);
+    if (target) {
+      return { type: 'spell', unitId: cur.id, spell: 'lightning', targetId: target.id };
+    }
+  }
 
   if (mana >= SPELLS.fireball.cost) {
     const target = pickFireballTarget(cur, enemies);
@@ -162,6 +216,14 @@ function chooseAiAction(battle, cur) {
     const target = pickHealTarget(allies);
     if (target) {
       return { type: 'spell', unitId: cur.id, spell: 'heal', targetId: target.id };
+    }
+  }
+
+  if (hasGuild && mana >= SPELLS.haste.cost) {
+    const allies = battle.units.filter((u) => u.owner === cur.owner);
+    const target = pickHasteTarget(cur, allies);
+    if (target) {
+      return { type: 'spell', unitId: cur.id, spell: 'haste', targetId: target.id };
     }
   }
 
@@ -204,7 +266,7 @@ function runAiBattleTurn(battle, playerId = AI_PLAYER_ID) {
       return { ok: false, reason: result.reason };
     }
 
-    actions.push(action);
+    actions.push(result.action || action);
     current = result.battle;
 
     if (result.ended) {
@@ -326,17 +388,22 @@ function targetReach(state, bfs, x, y) {
 
 // Цели по классам приоритета (первый непустой класс побеждает):
 //   1) chest — сундук; 2) mine — ничья или чужая шахта;
-//   3) monster — слабый монстр (2 × monsterPower <= armyPower, охрана не пустая);
-//   4) hero — герой соперника. Цели на лесу игнорируются (туда нельзя встать).
+//   3) shrine — непосещённое святилище, пока герою есть что получить (M2);
+//   4) monster — слабый монстр (2 × monsterPower <= armyPower, охрана не пустая);
+//   5) hero — герой соперника. Цели на лесу игнорируются (туда нельзя встать).
 function collectTargets(state, playerId) {
   const width = state.map.width;
   const height = state.map.height;
+  const player = state.players.find((p) => p && p.id === playerId);
+  const hero = player && player.hero ? player.hero : null;
   const otherPlayer = state.players.find((p) => p.id !== playerId);
   const otherHeroPos = otherPlayer && otherPlayer.hero ? otherPlayer.hero.pos : null;
   const power = armyPower(state, playerId);
+  const canGainArtifact = ARTIFACT_IDS.some((id) => !heroHasArtifact(hero, id));
 
   const chests = [];
   const mines = [];
+  const shrines = [];
   const monsters = [];
   const heroes = [];
 
@@ -349,6 +416,12 @@ function collectTargets(state, playerId) {
         chests.push({ x, y, index });
       } else if (tile.object === 'mine' && tile.owner !== playerId) {
         mines.push({ x, y, index });
+      } else if (
+        tile.object === 'shrine' &&
+        canGainArtifact &&
+        !heroHasVisitedShrine(hero, index)
+      ) {
+        shrines.push({ x, y, index });
       } else if (tile.object === 'monster') {
         const mp = monsterPower(tile.monster);
         if (mp > 0 && 2 * mp <= power) {
@@ -377,7 +450,7 @@ function collectTargets(state, playerId) {
     }
   }
 
-  return [chests, mines, monsters, heroes];
+  return [chests, mines, shrines, monsters, heroes];
 }
 
 // Ближайшая цель по классам: минимальная дистанция BFS, при равенстве — меньший индекс тайла.
@@ -407,13 +480,14 @@ function chooseAdventureTarget(state, playerId, bfs) {
 }
 
 // Бюджет одного перехода: min(MOVE_RANGE, остаток movePoints); для старых снапшотов
-// без hero.movePoints — максимум (MAX_MOVE_POINTS), как в engine.applyMoveHero.
+// без hero.movePoints — максимум героя (с учётом Сапог скороходов), как в engine.applyMoveHero.
+// Даже с 10 очками хода один переход по-прежнему не длиннее MOVE_RANGE = 5.
 function adventureMoveBudget(player) {
   const hero = player && player.hero;
   if (!hero) return 0;
   const remaining = Number.isInteger(hero.movePoints)
     ? Math.max(0, hero.movePoints)
-    : MAX_MOVE_POINTS;
+    : heroMaxMovePoints(hero);
   return Math.min(MOVE_RANGE, remaining);
 }
 
@@ -449,6 +523,11 @@ function pathDestination(state, bfs, target, budget) {
  * Приоритеты:
  *   1) невыбранный приз сундука: 'gold' при золоте < AI_CHEST_GOLD_THRESHOLD (200), иначе 'level';
  *   2) build_barracks, если казармы нет и хватает золота;
+ *   2b) M3: build_mage_guild, если казарма есть, гильдии нет, в армии >= 2 живых стека,
+ *      золота >= MAGE_GUILD_COST и это первое действие хода бота (options.allowMageGuild !== false):
+ *      гильдия — стратегическое решение в начале хода, а не спонтанная трата золота из сундука
+ *      посреди хода; так ход со старта (казарма -> найм -> сундук -> найм) сохраняет прежний
+ *      порядок из test/ai_adventure.test.js и test/ai_room.test.js;
  *   3) найм по AI_RECRUIT_ORDER [cavalry, mage, archer, pikeman] (жадно, пока хватает золота);
  *   4) BFS-движение к ближайшей цели строго по классу:
  *      chest -> ничья/чужая mine -> слабый monster (2 × monsterPower <= armyPower) ->
@@ -458,9 +537,11 @@ function pathDestination(state, bfs, target, budget) {
  *
  * @param {object} state - GameState
  * @param {string} [playerId] - сторона бота ('p2')
+ * @param {{ allowMageGuild?: boolean }} [options] - allowMageGuild: false запрещает
+ *   постройку гильдии в этом вызове (runAiAdventureTurn передаёт его после первого действия хода)
  * @returns {object} действие карты
  */
-function chooseAiAdventureAction(state, playerId = AI_PLAYER_ID) {
+function chooseAiAdventureAction(state, playerId = AI_PLAYER_ID, options = {}) {
   if (!state || state.phase !== 'adventure' || !Array.isArray(state.players)) {
     return { type: 'end_turn' };
   }
@@ -483,6 +564,24 @@ function chooseAiAdventureAction(state, playerId = AI_PLAYER_ID) {
   // 2) Казарма.
   if (!player.hasBarracks && player.gold >= BARRACKS_COST) {
     return { type: 'build_barracks' };
+  }
+
+  // 2b) M3: Гильдия магов — после казармы, когда в армии уже минимум 2 живых стека
+  // (сначала бот нанимает войско), и золота хватает на постройку. Только в начале хода
+  // (первое действие): иначе золото из сундука посреди хода уходило бы на гильдию вместо
+  // найма и ломало прежнюю последовательность ходов бота.
+  const livingStacks = Array.isArray(player.hero.army)
+    ? player.hero.army.filter((s) => s && s.count > 0).length
+    : 0;
+  const allowMageGuild = !options || options.allowMageGuild !== false;
+  if (
+    allowMageGuild &&
+    player.hasBarracks &&
+    player.hasMageGuild !== true &&
+    livingStacks >= AI_MAGE_GUILD_MIN_STACKS &&
+    player.gold >= MAGE_GUILD_COST
+  ) {
+    return { type: 'build_mage_guild' };
   }
 
   // 3) Найм войск по приоритету cavalry -> mage -> archer -> pikeman.
@@ -587,9 +686,10 @@ function runAiBattlePhase(battle, playerId = AI_PLAYER_ID) {
  *
  * @param {object} state - GameState
  * @param {string} [playerId] - сторона бота ('p2')
+ * @param {{ battleRules?: 'base' | 'm1' }} [options] - M1: профиль создаваемых боёв
  * @returns {{ ok: boolean, state?: object, actions?: object[], reason?: string }}
  */
-function runAiAdventureTurn(state, playerId = AI_PLAYER_ID) {
+function runAiAdventureTurn(state, playerId = AI_PLAYER_ID, options = {}) {
   if (!state || state.phase !== 'adventure' || state.currentPlayerId !== playerId) {
     return { ok: true, state, actions: [] };
   }
@@ -598,8 +698,11 @@ function runAiAdventureTurn(state, playerId = AI_PLAYER_ID) {
   const actions = [];
 
   for (let iteration = 0; iteration < MAX_AI_STEPS; iteration++) {
-    const action = chooseAiAdventureAction(current, playerId);
-    const result = applyAction(current, playerId, action);
+    // M3: гильдию бот строит только первым действием хода (см. chooseAiAdventureAction).
+    const action = chooseAiAdventureAction(current, playerId, {
+      allowMageGuild: actions.length === 0,
+    });
+    const result = applyAction(current, playerId, action, options);
 
     if (!result.ok) {
       return { ok: false, reason: result.reason };
@@ -631,6 +734,7 @@ module.exports = {
   // ступень I2: стратегический ИИ на карте приключений
   AI_CHEST_GOLD_THRESHOLD,
   AI_RECRUIT_ORDER,
+  AI_MAGE_GUILD_MIN_STACKS,
   unitPower,
   stackPower,
   armyPower,

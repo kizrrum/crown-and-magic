@@ -19,6 +19,92 @@ const MELEE_RANGE = 1; // ступень G2: ближний бой — манх�
 const DEFEND_BONUS = 2; // ступень G2: «Оборона» — +2 к защите до следующего хода отряда
 
 // ---------------------------------------------------------------------------
+// Ступень M1: Удача и Боевой дух. Профили base (старые правила) и m1.
+// ---------------------------------------------------------------------------
+
+const BATTLE_PROFILES = Object.freeze({ BASE: 'base', M1: 'm1' });
+const LUCK_CHANCE = 15; // процент: бросок 0..99 < 15
+const LUCK_MULTIPLIER = 1.5;
+const MORALE_CHANCE = 15;
+
+// Ступень M2: постоянные бонусы артефактов. Амулет добавляет +15 процентных пунктов
+// к шансам Удачи и Боевого духа только в профиле m1 и только своему владельцу.
+const ARTIFACT_ATTACK_BONUS = 2;
+const ARTIFACT_DEFENSE_BONUS = 2;
+const ARTIFACT_PROC_BONUS = 15;
+const HERO_OWNERS = Object.freeze(['p1', 'p2']);
+
+// Детерминированный 32-битный хеш строки (без случайных чисел и времени).
+function hash32(text) {
+  let h = 2166136261;
+  const value = String(text);
+  for (let i = 0; i < value.length; i++) {
+    h ^= value.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+  return h >>> 0;
+}
+
+// Чистый бросок M1: seq — номер успешного атомарного действия боя, kind — luck | morale.
+function rollBattleProc({ seq, round, unitId, kind }) {
+  const seed = `${Number(seq) || 0}|${Number(round) || 0}|${String(unitId || '')}|${String(kind || '')}`;
+  return hash32(seed) % 100;
+}
+
+function luckyDamage(base) {
+  const value = Number.isFinite(base) ? Math.max(1, Math.floor(base)) : 1;
+  return Math.max(1, Math.floor(value * LUCK_MULTIPLIER));
+}
+
+function isHeroOwner(owner) {
+  return HERO_OWNERS.includes(owner);
+}
+
+// Профиль m1 включается только явно: rules/battleRules: 'm1' или rulesVersion: 1.
+// Любой другой набор опций (и отсутствие опций) — base.
+function isM1Options(options) {
+  if (!options || typeof options !== 'object') return false;
+  return (
+    options.rules === BATTLE_PROFILES.M1 ||
+    options.battleRules === BATTLE_PROFILES.M1 ||
+    options.rulesVersion === 1
+  );
+}
+
+// M1-служебные данные живут только в боях профиля m1: base-снимки не меняют форму.
+function m1Of(battle, options = {}) {
+  if (!battle || !battle.m1 || typeof battle.m1 !== 'object') return null;
+  const m1 = battle.m1;
+  if (!Number.isInteger(m1.seq) || m1.seq < 0) m1.seq = 0;
+  if (!m1.moraleRounds || typeof m1.moraleRounds !== 'object') m1.moraleRounds = {};
+  return { m1, roll: typeof options.roll === 'function' ? options.roll : null };
+}
+
+function procRoll(proc, battle, unit, kind) {
+  const input = { seq: proc.m1.seq, round: battle.round, unitId: unit.id, kind };
+  if (proc.roll) {
+    const forced = Number(proc.roll(kind, input));
+    if (Number.isFinite(forced)) return ((Math.trunc(forced) % 100) + 100) % 100;
+  }
+  return rollBattleProc(input);
+}
+
+// M2: порог броска для владельца амулета = базовые 15 + 15 процентных пунктов.
+// Бонус хранится в battle.m1.procBonus; без него и для нейтралов — прежние 15%.
+function procChance(proc, battle, owner, kind) {
+  const base = kind === 'luck' ? LUCK_CHANCE : MORALE_CHANCE;
+  const raw =
+    proc && proc.m1 && proc.m1.procBonus ? proc.m1.procBonus[owner] : undefined;
+  const extra = Number.isFinite(raw) && raw > 0 ? raw : 0;
+  return Math.min(100, base + extra);
+}
+
+// ---------------------------------------------------------------------------
 // Ступень E4: единая таблица параметров юнитов и формула урона
 // ---------------------------------------------------------------------------
 
@@ -55,11 +141,23 @@ const DEFAULT_STATS = { hp: 1, damage: 1, attack: 1, defense: 1, initiative: 0, 
 // Заклинания героя: стоимость в мане и эффект (дистанция не ограничена).
 //   fireball — target 'enemy': count вражеского стека -= damage (при count <= 0 стек удаляется);
 //   heal     — target 'ally':  count своего стека += heal, но не выше initialCount
-//              (стартового размера стека в этом бою; ступень E5).
+//              (стартового размера стека в этом бою; ступень E5);
+//   M3: lightning — 2-й круг, только при Гильдии магов: 6 урона вражескому стеку;
+//       haste     — 2-й круг, только при Гильдии магов: +2 moveRange и +2 initiative
+//                   союзному стеку до конца боя, повторно на тот же стек не стакается.
 const SPELLS = {
   fireball: { cost: 3, damage: 3, target: 'enemy' },
   heal: { cost: 2, heal: 2, target: 'ally' },
+  lightning: { cost: 4, damage: 6, target: 'enemy', requiresMageGuild: true },
+  haste: { cost: 2, target: 'ally', moveRange: 2, initiative: 2, requiresMageGuild: true },
 };
+
+// M3: доступность заклинаний 2-го круга в бою. Флаг гильдии переносится в BattleState
+// лениво (поля нет, если гильдии нет ни у одной стороны) — старые бои и снапшоты
+// трактуются как «гильдии нет».
+function hasMageGuildInBattle(battle, owner) {
+  return Boolean(battle && battle.mageGuild && battle.mageGuild[owner] === true);
+}
 
 // Мана героя: старт боя и максимум регенерации (ступень D/E5)
 const START_MANA = 9;
@@ -87,6 +185,25 @@ function heroLevelBonus(state, playerId) {
   const level = player && player.hero ? player.hero.level : undefined;
   const lvl = Number.isInteger(level) && level >= 1 ? level : 1;
   return (lvl - 1) * HERO_LEVEL_BONUS;
+}
+
+// M2: бонусы артефактов героя для конкретного боя. Старые снапшоты без artifacts
+// и нейтралы получают нули; список нормализуется, вход не мутируется.
+function heroArtifactBonuses(state, playerId) {
+  const player =
+    state && Array.isArray(state.players)
+      ? state.players.find((p) => p && p.id === playerId)
+      : null;
+  const raw =
+    player && player.hero && Array.isArray(player.hero.artifacts)
+      ? player.hero.artifacts
+      : [];
+  const has = (id) => raw.includes(id);
+  return {
+    attack: has('blade') ? ARTIFACT_ATTACK_BONUS : 0,
+    defense: has('shield') ? ARTIFACT_DEFENSE_BONUS : 0,
+    proc: has('amulet') ? ARTIFACT_PROC_BONUS : 0,
+  };
 }
 
 function unitStats(type) {
@@ -233,7 +350,16 @@ function turnQueue(units, attackerId, defenderId) {
 // Ступень G3: topHp — здоровье верхнего существа стека (1..hp); сейчас всегда полное hp
 // (правила боя его не уменьшают), но модель HP стека в public/hp_view.js уже учитывает topHp.
 // H2: bonus — бонус уровня героя (+N к атаке и защите); при уровне 1 равен 0.
-function makeUnit(id, owner, type, count, pos, bonus = 0) {
+// M2: attackBonus/defenseBonus раздельно учитывают артефакты Клинок ярости и Щит титана.
+function makeUnit(
+  id,
+  owner,
+  type,
+  count,
+  pos,
+  bonus = 0,
+  defenseBonus = bonus
+) {
   const stats = unitStats(type);
   return {
     id,
@@ -246,7 +372,7 @@ function makeUnit(id, owner, type, count, pos, bonus = 0) {
     topHp: stats.hp,
     damage: stats.damage,
     attack: stats.attack + bonus,
-    defense: stats.defense + bonus,
+    defense: stats.defense + defenseBonus,
     initiative: stats.initiative,
     range: stats.range,
     moveRange: stats.moveRange,
@@ -362,14 +488,15 @@ function monsterStacks(monster) {
 // Атакующий — игрок attackerId (юниты из hero.army, колонка x = 0).
 // Защитник: neutral — охрана тайла tile (одиночный монстр или смешанный отряд, ступень E6);
 // p1/p2 — армия героя-защитника (колонка x = width - 1).
-function createBattle(state, attackerId, defenderId, tile) {
+function createBattle(state, attackerId, defenderId, tile, options = {}) {
   const grid = { width: GRID_WIDTH, height: GRID_HEIGHT };
   const units = [];
 
   // Юниты атакующего: по одному BattleUnit на элемент hero.army
   const attacker = state.players.find((p) => p.id === attackerId);
-  // H2: бонус уровня героя атакующего (+1 атака/защита за каждый уровень выше первого)
+  // H2/M2: бонус уровня героя (+1 атака/защита за уровень выше первого) и артефакты
   const attackerBonus = heroLevelBonus(state, attackerId);
+  const attackerArtifacts = heroArtifactBonuses(state, attackerId);
   if (attacker) {
     attacker.hero.army.forEach((stack, index) => {
       units.push(
@@ -379,7 +506,8 @@ function createBattle(state, attackerId, defenderId, tile) {
           stack.type,
           stack.count,
           { x: 0, y: START_Y_ORDER[index % START_Y_ORDER.length] },
-          attackerBonus
+          attackerBonus + attackerArtifacts.attack,
+          attackerBonus + attackerArtifacts.defense
         )
       );
     });
@@ -405,8 +533,9 @@ function createBattle(state, attackerId, defenderId, tile) {
   } else {
     // PvP: защитник — герой второго игрока, зеркальная колонка x = width - 1
     const defender = state.players.find((p) => p.id === defenderId);
-    // H2: у защитника-игрока свой бонус уровня героя (у нейтралов бонуса нет)
+    // H2/M2: у защитника-игрока свои бонусы уровня и артефактов (у нейтралов их нет)
     const defenderBonus = heroLevelBonus(state, defenderId);
+    const defenderArtifacts = heroArtifactBonuses(state, defenderId);
     if (defender) {
       defender.hero.army.forEach((stack, index) => {
         units.push(
@@ -416,7 +545,8 @@ function createBattle(state, attackerId, defenderId, tile) {
             stack.type,
             stack.count,
             { x: grid.width - 1, y: START_Y_ORDER[index % START_Y_ORDER.length] },
-            defenderBonus
+            defenderBonus + defenderArtifacts.attack,
+            defenderBonus + defenderArtifacts.defense
           )
         );
       });
@@ -425,7 +555,7 @@ function createBattle(state, attackerId, defenderId, tile) {
 
   const queue = turnQueue(units, attackerId, defenderId);
 
-  return {
+  const battle = {
     attackerId,
     defenderId,
     grid,
@@ -434,6 +564,26 @@ function createBattle(state, attackerId, defenderId, tile) {
     round: 1,
     mana: { p1: heroMana(state, 'p1'), p2: heroMana(state, 'p2') },
   };
+  // M3: Гильдия магов переносится в бой лениво — поле появляется только при наличии
+  // гильдии хотя бы у одной стороны; без него старые бои и deepEqual не меняются.
+  const mageGuild = {};
+  for (const owner of [attackerId, defenderId]) {
+    if (owner === 'neutral') continue;
+    const player = state.players.find((p) => p.id === owner);
+    if (player && player.hasMageGuild === true) mageGuild[owner] = true;
+  }
+  if (Object.keys(mageGuild).length > 0) battle.mageGuild = mageGuild;
+  // M1 включается только явным профилем; без него форма и поведение base прежние.
+  // M2: бонус амулета к броскам хранится только при наличии амулета хоть у одной стороны.
+  if (isM1Options(options)) {
+    battle.m1 = { seq: 0, moraleRounds: {} };
+    const procBonus = {};
+    if (attackerArtifacts.proc > 0) procBonus[attackerId] = attackerArtifacts.proc;
+    const defenderProc = heroArtifactBonuses(state, defenderId).proc;
+    if (defenderProc > 0) procBonus[defenderId] = defenderProc;
+    if (Object.keys(procBonus).length > 0) battle.m1.procBonus = procBonus;
+  }
+  return battle;
 }
 
 // Переход хода после успешного действия (мутирует только переданную копию).
@@ -512,7 +662,7 @@ function applyMove(battle, cur, to) {
 // ещё не отвечала в этом раунде (retaliated !== true), она отвечает: атакующий стек теряет
 // damageAgainst(цель → атакующий) существ (стрелок отвечает вполсилы). Погибший инициатор
 // удаляется из units.
-function applyAttack(battle, cur, targetId) {
+function applyAttack(battle, cur, targetId, proc = null) {
   if (typeof targetId !== 'string' || targetId === '') {
     return { ok: false, reason: 'bad_action' };
   }
@@ -527,7 +677,18 @@ function applyAttack(battle, cur, targetId) {
     return { ok: false, reason: 'out_of_range' };
   }
 
-  target.count -= damageAgainst(cur, target, attacksAtHalfStrength(cur, target));
+  let damage = damageAgainst(cur, target, attacksAtHalfStrength(cur, target));
+  let luck = false;
+  // M1: Удача — только активная атака отряда героя, до ответного удара.
+  if (
+    proc &&
+    isHeroOwner(cur.owner) &&
+    procRoll(proc, battle, cur, 'luck') < procChance(proc, battle, cur.owner, 'luck')
+  ) {
+    damage = luckyDamage(damage);
+    luck = true;
+  }
+  target.count -= damage;
   cur.hasActed = true;
 
   if (target.count <= 0) {
@@ -536,7 +697,7 @@ function applyAttack(battle, cur, targetId) {
     if (battle.currentUnitId === target.id) {
       battle.currentUnitId = '';
     }
-    return { ok: true };
+    return { ok: true, luck };
   }
 
   // Ступень G2: ответный удар (только ближний бой, 1 раз за раунд)
@@ -551,7 +712,7 @@ function applyAttack(battle, cur, targetId) {
     }
   }
 
-  return { ok: true };
+  return { ok: true, luck };
 }
 
 // Ступень G2: «Оборона» — +2 к защите (unitDefense) до начала следующего хода этого отряда.
@@ -564,14 +725,22 @@ function applyDefend(cur) {
 
 // spell: action.spell — известное заклинание (SPELLS), action.targetId — цель (дистанция не важна):
 //   fireball (target 'enemy') — вражеский стек: count -= spell.damage; при count <= 0 стек удаляется;
+//   lightning (target 'enemy', M3) — то же, 6 урона, только при Гильдии магов;
 //   heal (target 'ally') — свой живой стек (ступень E5): count += spell.heal, но не выше
 //   initialCount — стартового размера стека в этом бою (count не уменьшается, если он уже больше);
-//   каст на неподходящую цель (fireball по своему / heal по чужому) → no_target.
+//   haste (target 'ally', M3) — +2 moveRange и +2 initiative до конца боя, только при Гильдии магов,
+//   повторно на уже ускоренный стек → already_hasted (мана не тратится);
+//   каст на неподходящую цель (fireball/lightning по своему, heal/haste по чужому) → no_target.
 // Мана владельца текущего юнита списывается (battle.mana), hasActed = true.
 function applySpell(battle, cur, action) {
   const spell = action && typeof action.spell === 'string' ? SPELLS[action.spell] : null;
   if (!spell) {
     return { ok: false, reason: 'unknown_spell' };
+  }
+
+  // M3: заклинания 2-го круга доступны только при Гильдии магов владельца текущего юнита
+  if (spell.requiresMageGuild && !hasMageGuildInBattle(battle, cur.owner)) {
+    return { ok: false, reason: 'mage_guild_required' };
   }
 
   if (typeof action.targetId !== 'string' || action.targetId === '') {
@@ -583,10 +752,15 @@ function applySpell(battle, cur, action) {
     return { ok: false, reason: 'no_target' };
   }
 
-  // Цель должна подходить заклинанию: fireball — только враг, heal — только свой стек
+  // Цель должна подходить заклинанию: fireball/lightning — только враг, heal/haste — только свой стек
   const isOwn = target.owner === cur.owner;
   if (spell.target === 'ally' ? !isOwn : isOwn) {
     return { ok: false, reason: 'no_target' };
+  }
+
+  // M3: «Ускорение» не стакается на одном отряде — повторный каст отклоняется до списания маны
+  if (action.spell === 'haste' && target.hasted === true) {
+    return { ok: false, reason: 'already_hasted' };
   }
 
   const mana = battle.mana ? battle.mana[cur.owner] : undefined;
@@ -597,7 +771,16 @@ function applySpell(battle, cur, action) {
   battle.mana[cur.owner] = mana - spell.cost;
   cur.hasActed = true;
 
-  if (spell.target === 'ally') {
+  if (action.spell === 'haste') {
+    // M3: +2 к скорости и инициативе до конца боя (advanceTurn эти поля не сбрасывает).
+    // Флаг hasted ленивый: появляется только на ускоренном отряде.
+    target.moveRange = unitMoveRange(target) + spell.moveRange;
+    target.initiative = unitInitiative(target) + spell.initiative;
+    target.hasted = true;
+    return { ok: true };
+  }
+
+  if (action.spell === 'heal') {
     // Лечение: потолок — стартовый размер стека initialCount (фолбэк — текущий count)
     const start = Number.isInteger(target.initialCount) ? target.initialCount : target.count;
     const cap = Math.max(target.count, start);
@@ -622,7 +805,7 @@ function applySpell(battle, cur, action) {
 
 // Применение действия игрока в бою (чистая функция).
 // action: move { to } | attack { targetId } | spell { spell, targetId } | defend | wait.
-function applyBattleAction(battle, playerId, action) {
+function applyBattleAction(battle, playerId, action, options = {}) {
   // a) бой существует
   if (!battle) {
     return { ok: false, reason: 'no_battle' };
@@ -654,15 +837,18 @@ function applyBattleAction(battle, playerId, action) {
 
   // Дальше работаем только с копией
   const next = structuredClone(source);
+  const proc = m1Of(next, options);
+  if (proc) proc.m1.seq += 1;
   const cur = next.units.find((u) => u.id === next.currentUnitId);
 
   // f)–h) само действие
+  let actionResult = { ok: true };
   if (action.type === 'move') {
     const check = applyMove(next, cur, action.to);
     if (!check.ok) return check;
   } else if (action.type === 'attack') {
-    const check = applyAttack(next, cur, action.targetId);
-    if (!check.ok) return check;
+    actionResult = applyAttack(next, cur, action.targetId, proc);
+    if (!actionResult.ok) return actionResult;
   } else if (action.type === 'spell') {
     const check = applySpell(next, cur, action);
     if (!check.ok) return check;
@@ -675,21 +861,55 @@ function applyBattleAction(battle, playerId, action) {
     return { ok: false, reason: 'unknown_action' };
   }
 
-  // i) переход хода (после любого успешного действия)
-  advanceTurn(next, cur.id);
+  // Флаги проки — только серверный вывод; присланные клиентом значения отбрасываются.
+  const record = { ...action };
+  delete record.luck;
+  delete record.morale;
+  if (actionResult.luck === true) record.luck = true;
 
-  // j) победа — проверяется ПОСЛЕ перехода хода
+  // i) M1: Боевой дух — дополнительная активация в том же раунде вместо перехода хода.
+  let morale = false;
+  if (proc) {
+    const actor = next.units.find((u) => u.id === cur.id);
+    const attackerAliveNow = next.units.some((u) => u.owner === next.attackerId);
+    const defenderAliveNow = next.units.some((u) => u.owner === next.defenderId);
+    const battleEndedNow = !attackerAliveNow || !defenderAliveNow;
+    const canMorale =
+      !battleEndedNow &&
+      actor &&
+      isHeroOwner(actor.owner) &&
+      (action.type === 'move' || action.type === 'attack') &&
+      proc.m1.moraleRounds[actor.id] !== next.round;
+    if (
+      canMorale &&
+      procRoll(proc, next, actor, 'morale') < procChance(proc, next, actor.owner, 'morale')
+    ) {
+      morale = true;
+      proc.m1.moraleRounds[actor.id] = next.round;
+      actor.hasMoved = false;
+      actor.hasActed = false;
+      next.currentUnitId = actor.id;
+    }
+  }
+  if (morale) record.morale = true;
+
+  // j) переход хода (если Боевой дух не дал повторную активацию)
+  if (!morale) advanceTurn(next, cur.id);
+
+  // k) победа — проверяется ПОСЛЕ перехода хода
   const attackerAlive = next.units.some((u) => u.owner === next.attackerId);
   const defenderAlive = next.units.some((u) => u.owner === next.defenderId);
 
+  // Профиль m1 отдаёт серверную запись действия с флагами; base сохраняет прежнюю форму ответа.
+  const actionPart = proc ? { action: record } : {};
   if (!attackerAlive) {
-    return { ok: true, battle: next, ended: 'defender_wins' };
+    return { ok: true, battle: next, ...actionPart, ended: 'defender_wins' };
   }
   if (!defenderAlive) {
-    return { ok: true, battle: next, ended: 'attacker_wins' };
+    return { ok: true, battle: next, ...actionPart, ended: 'attacker_wins' };
   }
 
-  return { ok: true, battle: next };
+  return { ok: true, battle: next, ...actionPart };
 }
 
 // Клетки, достижимые юнитом за maxSteps шагов (BFS по 4 направлениям, занятые клетки — препятствия).
@@ -824,7 +1044,7 @@ function autoPlayNeutral(battle) {
       return { ok: false, reason: result.reason };
     }
 
-    actions.push(action);
+    actions.push(result.action || action);
     current = result.battle;
 
     if (result.ended) {
@@ -848,13 +1068,27 @@ module.exports = {
   attacksAtHalfStrength,
   hasNoMeleePenalty,
   heroLevelBonus,
+  heroArtifactBonuses,
   unitStats,
   UNIT_TYPES,
   NEW_UNIT_TYPES,
   NO_MELEE_PENALTY_TYPES,
   SPELLS,
+  hasMageGuildInBattle,
   START_MANA,
   DEFEND_BONUS,
+  // ступень M1: Удача и Боевой дух (профили base/m1)
+  BATTLE_PROFILES,
+  LUCK_CHANCE,
+  LUCK_MULTIPLIER,
+  MORALE_CHANCE,
+  ARTIFACT_ATTACK_BONUS,
+  ARTIFACT_DEFENSE_BONUS,
+  ARTIFACT_PROC_BONUS,
+  rollBattleProc,
+  luckyDamage,
+  isHeroOwner,
+  isM1Options,
   // ступень I1: переиспользуются в server/ai.js (боевой ИИ стороны p2)
   chooseNeutralAction,
   damageAgainst,

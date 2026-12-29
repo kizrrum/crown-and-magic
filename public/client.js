@@ -32,7 +32,12 @@ import {
   roomRejectedMessage,
   stripRoomFromLocation,
 } from './lobby_view.js';
-import { getHeroView, availableMovePoints } from './hero_view.js';
+import {
+  getHeroView,
+  availableMovePoints,
+  getHeroArtifactsView,
+  newlyGainedArtifacts,
+} from './hero_view.js';
 // H2: панель выбора награды открытого сундука (золото или уровень героя)
 import { getRewardView } from './reward_view.js';
 import { activePlayerId, turnBadgeView } from './turn_view.js';
@@ -77,6 +82,7 @@ import {
   adventureBlockHint,
   recruitBlockHint,
   barracksBlockHint,
+  mageGuildBlockHint,
 } from './messages_ru.js';
 // Ступень J2: чистая логика окна «Правила» (открытие/закрытие без DOM)
 import {
@@ -114,6 +120,7 @@ const ANIMATION_HARD_LIMIT_MS = 2800; // страховка клиента: ра
 const QUICK_ACTIONS = new Set([
   'end_turn',
   'build_barracks',
+  'build_mage_guild',
   'recruit_pikeman',
   'recruit_archer',
   // H1: найм кавалерии и мага
@@ -135,9 +142,17 @@ const RECRUIT_ACTIONS = {
 const SPELL_UI = {
   fireball: { name: 'Огненный шар', cost: 3, target: 'enemy' },
   heal: { name: 'Лечение', cost: 2, target: 'ally' },
+  // M3: заклинания 2-го круга — только при построенной Гильдии магов.
+  lightning: { name: 'Молния', cost: 4, target: 'enemy', requiresMageGuild: true },
+  haste: { name: 'Ускорение', cost: 2, target: 'ally', requiresMageGuild: true },
 };
 // Ступень L1: ключи словаря для названий заклинаний (SPELL_UI остаётся прежней формы).
-const SPELL_KEYS = { fireball: 'spell.fireball', heal: 'spell.heal' };
+const SPELL_KEYS = {
+  fireball: 'spell.fireball',
+  heal: 'spell.heal',
+  lightning: 'spell.lightning',
+  haste: 'spell.haste',
+};
 const DEFAULT_UNIT_MOVE_RANGE = 3;  // фолбэк для боёв из старых снапшотов
 const UNIT_INITIATIVE_FALLBACK = { pikeman: 6, archer: 8, goblin: 4, cavalry: 9, mage: 7 }; // порядок хода старых боёв
 
@@ -153,6 +168,7 @@ const seqEl = document.getElementById('seq');
 const turnBadgeEl = document.getElementById('turn-badge');
 const endTurnBtn = document.getElementById('end-turn');
 const buildBarracksBtn = document.getElementById('build-barracks');
+const buildMageGuildBtn = document.getElementById('build-mage-guild');
 const recruitPikemanBtn = document.getElementById('recruit-pikeman');
 const recruitArcherBtn = document.getElementById('recruit-archer');
 const recruitCavalryBtn = document.getElementById('recruit-cavalry'); // H1
@@ -172,6 +188,8 @@ const soundToggleBtn = document.getElementById('sound-toggle');
 const battleBannerEl = document.getElementById('battle-banner');
 const spellBtn = document.getElementById('spell-btn');
 const healBtn = document.getElementById('heal-btn');
+const lightningBtn = document.getElementById('lightning-btn');
+const hasteBtn = document.getElementById('haste-btn');
 const defendBtn = document.getElementById('defend-btn');
 const battleOrderEl = document.getElementById('battle-order');
 const manaEl = document.getElementById('mana');
@@ -189,6 +207,7 @@ const heroMovePointsEl = document.getElementById('hero-move-points');
 const heroLevelEl = document.getElementById('hero-level');
 const heroBonusEl = document.getElementById('hero-level-bonus');
 const heroArmyEl = document.getElementById('hero-army');
+const heroArtifactsEl = document.querySelector('[data-hero-artifacts]');
 const heroArmyTotalEl = document.getElementById('hero-army-total');
 const minimapCanvas = document.getElementById('minimap-canvas');
 
@@ -355,6 +374,8 @@ function applyStaticLanguage() {
   setTextById('defend-btn', 'button.defend');
   setTextById('spell-btn', 'button.fireball');
   setTextById('heal-btn', 'button.heal');
+  setTextById('lightning-btn', 'button.lightning');
+  setTextById('haste-btn', 'button.haste');
   setAttrById('battle-mana-bar', 'aria-label', 'battle.manaAria');
   applyButtonLabels();
 
@@ -382,6 +403,7 @@ function applyStaticLanguage() {
     ['legend-dot--town', 'map.legendTown'],
     ['legend-dot--monster', 'map.legendMonster'],
     ['legend-dot--chest', 'map.legendChest'],
+    ['legend-dot--shrine', 'map.legendShrine'],
   ];
   for (const [cls, key] of legendKeys) {
     const dot = document.querySelector('#hero-panel .' + cls);
@@ -1039,11 +1061,23 @@ function runBattleTransition(anim, prevBattle, nextBattle, payload, options = {}
   // Ступень D/E/E5: план анимации — кто и чем ударил (выпад/выстрел/заклинание),
   // кто кого лечил (heal) и снаряды.
   const plan = planBattleTransition(prevBattle, nextBattle, payload.actions);
-  const { diff, hitMeta, projectiles, hasHits, hasMoves, hasHeals, hasRangedFx } = plan;
+  const {
+    diff,
+    hitMeta,
+    projectiles,
+    procs,
+    hasHits,
+    hasMoves,
+    hasHeals,
+    hasHastes,
+    hasRangedFx,
+    hasProcs,
+  } = plan;
   const roundChanged = Boolean(prevBattle.round !== nextBattle.round);
 
   // wait без изменений в BattleState (в т.ч. лечение на полный стек) — быстрый ack 150 мс.
-  if (!hasHits && !hasMoves && !hasHeals) {
+  // M1/M3: событие Удачи/Боевого духа или ускорения без прочих изменений тоже требует анимации.
+  if (!hasHits && !hasMoves && !hasHeals && !hasHastes && !hasProcs) {
     renderAll();
     if (roundChanged && !finalBlow) anim.onFinish = () => runRoundBanner(nextBattle.round);
     runTimedAnimation(anim, QUICK_ANIM_MS, payload.actionId);
@@ -1054,7 +1088,7 @@ function runBattleTransition(anim, prevBattle, nextBattle, payload, options = {}
   if (hasHits) {
     for (const hit of diff.hits) {
       const meta = hitMeta.get(hit.targetId);
-      if (meta && meta.kind === 'spell') {
+      if (meta && (meta.kind === 'spell' || meta.kind === 'lightning')) {
         playSfx('spell');
         playSfxDeferred('hit', 140);
       } else if (meta && meta.kind === 'ranged') {
@@ -1068,7 +1102,7 @@ function runBattleTransition(anim, prevBattle, nextBattle, payload, options = {}
   } else if (hasMoves) {
     for (let i = 0; i < diff.moves.length; i++) playSfx('step');
   }
-  if (hasHeals) playSfx('heal');
+  if (hasHeals || hasHastes) playSfx('heal');
 
   // Ступень C: частицы — искры/облачко у цели, пыль от перемещения (детерминированно)
   let sparkBursts = [];
@@ -1077,6 +1111,8 @@ function runBattleTransition(anim, prevBattle, nextBattle, payload, options = {}
     for (const hit of diff.hits) {
       const hx = (hit.pos.x + 0.5) * BATTLE_CELL_SIZE;
       const hy = (hit.pos.y + 0.5) * BATTLE_CELL_SIZE;
+      const hitKind = hitMeta.get(hit.targetId);
+      const isLightning = Boolean(hitKind && hitKind.kind === 'lightning');
       sparkBursts = sparkBursts.concat(
         createBurst({
           x: hx,
@@ -1091,7 +1127,9 @@ function runBattleTransition(anim, prevBattle, nextBattle, payload, options = {}
           durMax: 420,
           sizeMin: 1.5,
           sizeMax: 3.2,
-          colors: ['#ffd866', '#ff8a70', '#fff3b0'],
+          colors: isLightning
+            ? ['#9fd8ff', '#4fa8ff', '#e8f6ff']
+            : ['#ffd866', '#ff8a70', '#fff3b0'],
           shape: 'spark',
         })
       );
@@ -1134,6 +1172,29 @@ function runBattleTransition(anim, prevBattle, nextBattle, payload, options = {}
           sizeMin: 1.5,
           sizeMax: 3.2,
           colors: ['#8ef08a', '#d8ffd0', '#5fd97a'],
+          shape: 'spark',
+        })
+      );
+    }
+    // M3: ускорение — золотые искры, поднимающиеся вверх от союзного стека
+    for (const haste of diff.hastes || []) {
+      sparkBursts = sparkBursts.concat(
+        createBurst({
+          x: (haste.pos.x + 0.5) * BATTLE_CELL_SIZE,
+          y: (haste.pos.y + 0.5) * BATTLE_CELL_SIZE,
+          count: 12,
+          seed: hashString(`haste:${payload.actionId}:${haste.unitId}`),
+          spread: 6,
+          speedMin: 0.006,
+          speedMax: 0.024,
+          angleMin: Math.PI * 1.05,
+          angleMax: Math.PI * 1.95,
+          gravity: -0.00002,
+          durMin: 260,
+          durMax: 440,
+          sizeMin: 1.5,
+          sizeMax: 3.4,
+          colors: ['#ffe08a', '#fff3c4', '#ffc857'],
           shape: 'spark',
         })
       );
@@ -1182,6 +1243,7 @@ function runBattleTransition(anim, prevBattle, nextBattle, payload, options = {}
 
     const offsets = {};
     const floaters = [];
+    const flashes = [];
 
     if (hasHits) {
       const rangedProgress = Math.min(1, elapsed / (duration * 0.55));
@@ -1244,10 +1306,65 @@ function runBattleTransition(anim, prevBattle, nextBattle, payload, options = {}
       });
     }
 
-    if (hasHits || hasHeals) {
+    // M3: «Ускорение!» над союзным стеком + золотое кольцо/вспышка
+    for (let i = 0; i < (diff.hastes || []).length; i++) {
+      const haste = diff.hastes[i];
+      const fp = floatProgress;
+      const cx = (haste.pos.x + 0.5) * BATTLE_CELL_SIZE;
+      const cy = (haste.pos.y + 0.5) * BATTLE_CELL_SIZE;
+      const ringT = Math.min(1, elapsed / (duration * 0.7));
+      if (ringT < 1) {
+        flashes.push({
+          kind: 'haste',
+          x: cx,
+          y: cy,
+          radius: 14 + 22 * ringT,
+          alpha: (1 - ringT) * 0.9,
+        });
+      }
+      floaters.push({
+        x: cx,
+        y: cy - 16 - 24 * easeOutQuad(fp) - i * 16,
+        text: t('battle.haste'),
+        alpha: fp < 0.6 ? 1 : Math.max(0, 1 - (fp - 0.6) / 0.4),
+        color: '#ffd866',
+        size: 18,
+      });
+    }
+
+    // M1: «Удача! ×1.5» / «Боевой дух!» над отрядом + золотая вспышка Удачи.
+    for (let i = 0; i < procs.length; i++) {
+      const proc = procs[i];
+      const isLuck = proc.kind === 'luck';
+      const fp = Math.min(1, Math.max(0, elapsed / duration));
+      const cx = (proc.pos.x + 0.5) * BATTLE_CELL_SIZE;
+      const cy = (proc.pos.y + 0.5) * BATTLE_CELL_SIZE;
+      if (isLuck) {
+        const flashT = Math.min(1, elapsed / (duration * 0.55));
+        if (flashT < 1) {
+          flashes.push({
+            x: cx,
+            y: cy,
+            radius: 18 + 16 * flashT,
+            alpha: (1 - flashT) * 0.85,
+          });
+        }
+      }
+      floaters.push({
+        x: cx,
+        y: cy - 26 - 22 * easeOutQuad(fp) - i * 16,
+        text: t(isLuck ? 'battle.luck' : 'battle.morale'),
+        alpha: fp < 0.68 ? 1 : Math.max(0, 1 - (fp - 0.68) / 0.32),
+        color: isLuck ? '#ffd866' : '#fff3b0',
+        size: 18,
+      });
+    }
+
+    if (hasHits || hasHeals || hasHastes || hasProcs) {
       fx.offsets = offsets;
       fx.floaters = floaters;
     }
+    if (flashes.length > 0) fx.flashes = flashes;
 
     const parts = [];
     if (sparkBursts.length > 0) parts.push(...evaluateBurst(sparkBursts, elapsed));
@@ -1516,6 +1633,42 @@ function scheduleQuickEffects(anim, oldState, payload) {
     return;
   }
 
+  // M3: Гильдия магов — синие/золотые искры над городом после постройки.
+  if (lastType === 'build_mage_guild') {
+    playSfx('build');
+    anim.onFinish = () => {
+      const builder = (state.players || []).find((p) => {
+        const op = oldState && oldState.players ? oldState.players.find((x) => x.id === p.id) : null;
+        return op && op.hasMageGuild !== true && p.hasMageGuild === true;
+      });
+      if (builder && builder.townPos) {
+        runDecorFx(700, (elapsed) => ({
+          particles: evaluateBurst(
+            createBurst({
+              x: (builder.townPos.x + 0.5) * TILE_SIZE,
+              y: (builder.townPos.y + 0.45) * TILE_SIZE,
+              count: 12,
+              seed: hashString(`mage-guild:${payload.actionId}`),
+              spread: 9,
+              speedMin: 0.006,
+              speedMax: 0.02,
+              angleMin: Math.PI * 0.1,
+              angleMax: Math.PI * 0.9,
+              gravity: -0.00001,
+              durMin: 420,
+              durMax: 760,
+              sizeMin: 2,
+              sizeMax: 4.5,
+              colors: ['rgba(90, 170, 255, 0.9)', 'rgba(190, 225, 255, 0.85)', 'rgba(255, 224, 130, 0.85)'],
+            }),
+            elapsed
+          ),
+        }));
+      }
+    };
+    return;
+  }
+
   // H1: найм любого юнита (pikeman | archer | cavalry | mage) — «+1» над героем
   if (RECRUIT_ACTIONS[lastType]) {
     const unitType = RECRUIT_ACTIONS[lastType];
@@ -1613,12 +1766,19 @@ function setHover(next, clickable) {
   if (state) renderAll();
 }
 
-// Ступень E5: подходит ли юнит под выбранное заклинание (fireball — враг, heal — свой стек).
-// Радиуса нет: и файрбол, и лечение бьют по любой клетке (distance на сервере не проверяется).
+// M3: есть ли Гильдия магов у стороны в текущем бою (старые бои без поля — false).
+function hasMageGuild(battle, owner = myPlayerId) {
+  return Boolean(battle && battle.mageGuild && battle.mageGuild[owner] === true);
+}
+
+// Ступень E5/M3: подходит ли юнит под выбранное заклинание (fireball/lightning — враг,
+// heal/haste — свой стек). Радиуса нет; уже ускоренный союзник целью haste не является.
 function isSpellTarget(spell, unit) {
   if (!unit || !myPlayerId) return false;
   const info = SPELL_UI[spell];
   if (!info) return false;
+  if (info.requiresMageGuild && !hasMageGuild(state && state.battle)) return false;
+  if (spell === 'haste' && unit.hasted === true) return false;
   return info.target === 'ally' ? unit.owner === myPlayerId : unit.owner !== myPlayerId;
 }
 
@@ -1784,6 +1944,7 @@ function applySmartActionButtons() {
   const baseHint = adventureBlockHint({ state, myPlayerId, isAnimating, gameOver });
   setSmartButton(endTurnBtn, baseHint);
   setSmartButton(buildBarracksBtn, barracksBlockHint({ player: me, baseHint }));
+  setSmartButton(buildMageGuildBtn, mageGuildBlockHint({ player: me, baseHint }));
   for (const [button, unit] of RECRUIT_BUTTONS) {
     setSmartButton(button, recruitBlockHint({ player: me, cost: RECRUIT_COSTS[unit], baseHint }));
   }
@@ -1793,6 +1954,7 @@ function updateControls() {
   const canAdventure = canActInAdventure();
   setButtonDisabled(endTurnBtn, !canAdventure);
   setButtonDisabled(buildBarracksBtn, !canAdventure);
+  setButtonDisabled(buildMageGuildBtn, !canAdventure);
   setButtonDisabled(recruitPikemanBtn, !canAdventure);
   setButtonDisabled(recruitArcherBtn, !canAdventure);
   setButtonDisabled(recruitCavalryBtn, !canAdventure); // H1
@@ -1810,15 +1972,30 @@ function updateControls() {
   // Ступень G2: «Оборона» доступна, когда сейчас ход моего юнита в бою
   setButtonDisabled(defendBtn, !unit);
 
-  // Ступень D/E5: кнопки заклинаний доступны, если сейчас ход моего юнита и хватает маны
-  // на конкретное заклинание (fireball — 3, heal — 2). Активной подсвечивается выбранная.
+  // Ступень D/E5/M3: кнопки заклинаний доступны, если сейчас ход моего юнита, хватает маны,
+  // а для заклинаний 2-го круга построена Гильдия магов. Активной подсвечивается выбранная.
   const battle = state && state.phase === 'battle' ? state.battle : null;
   const mana = battle && battle.mana ? battle.mana[myPlayerId] : null;
-  for (const [name, button] of [['fireball', spellBtn], ['heal', healBtn]]) {
-    const canCast = Boolean(unit) && typeof mana === 'number' && mana >= SPELL_UI[name].cost;
+  const guild = hasMageGuild(battle);
+  for (const [name, button] of [
+    ['fireball', spellBtn],
+    ['heal', healBtn],
+    ['lightning', lightningBtn],
+    ['haste', hasteBtn],
+  ]) {
+    const needsGuild = SPELL_UI[name].requiresMageGuild === true;
+    const canCast =
+      Boolean(unit) &&
+      typeof mana === 'number' &&
+      mana >= SPELL_UI[name].cost &&
+      (!needsGuild || guild);
     if (!canCast && spellMode === name) spellMode = null;
     setButtonDisabled(button, !canCast);
-    if (button) button.classList.toggle('spell-btn--active', Boolean(canCast && spellMode === name));
+    if (button) {
+      button.classList.toggle('spell-btn--active', Boolean(canCast && spellMode === name));
+      if (needsGuild && !guild) button.title = t('reject.mage_guild_required');
+      else button.removeAttribute('title');
+    }
   }
 }
 
@@ -2063,6 +2240,11 @@ function renderHeroPanel(fx = null) {
 
   const view = getHeroView(state, myPlayerId);
   const playerColors = playerColorMap(state);
+  const mePlayer =
+    state && Array.isArray(state.players)
+      ? state.players.find((p) => p && p.id === myPlayerId)
+      : null;
+  const artifactView = getHeroArtifactsView(mePlayer && mePlayer.hero);
 
   // Тексты и армию обновляем только при изменении данных, чтобы не перестраивать
   // DOM на каждом rAF-кадре проезда героя (state во время анимации уже финальный).
@@ -2079,6 +2261,7 @@ function renderHeroPanel(fx = null) {
     view.hp,
     view.mana,
     view.armyInBattle,
+    artifactView.map((artifact) => artifact.id),
     view.army.map((stack) => [
       stack.type,
       stack.count,
@@ -2106,6 +2289,31 @@ function renderHeroPanel(fx = null) {
     // H2: уровень героя и его бонус к атаке/защите юнитов в бою
     if (heroLevelEl) heroLevelEl.textContent = view.levelText;
     if (heroBonusEl) heroBonusEl.textContent = view.bonusText || '—';
+    // M2: полученные артефакты и их постоянные эффекты
+    if (heroArtifactsEl) {
+      heroArtifactsEl.textContent = '';
+      heroArtifactsEl.hidden = artifactView.length === 0;
+      if (artifactView.length > 0) {
+        const title = document.createElement('div');
+        title.className = 'hero-artifacts-title';
+        title.textContent = t('hero.artifacts');
+        heroArtifactsEl.appendChild(title);
+        for (const artifact of artifactView) {
+          const item = document.createElement('div');
+          item.className = 'hero-artifact';
+          item.dataset.artifact = artifact.id;
+          const name = document.createElement('span');
+          name.className = 'hero-artifact-name';
+          name.textContent = artifact.label;
+          const effect = document.createElement('span');
+          effect.className = 'hero-artifact-effect';
+          effect.textContent = artifact.effect;
+          item.appendChild(name);
+          item.appendChild(effect);
+          heroArtifactsEl.appendChild(item);
+        }
+      }
+    }
     if (heroArmyTotalEl) heroArmyTotalEl.textContent = view.ready ? t('hero.total', { total: view.total }) : '';
     // Ступень G3: полоски HP и маны героя
     paintStatBar(heroHpFillEl, heroHpBarEl, heroHpTextEl, view.hpBar, HERO_MAX_HP_HINT);
@@ -2308,6 +2516,7 @@ function collectFx(fx = null) {
       spellFx = {
         spellTargets: {
           kind: SPELL_UI[spellMode].target,
+          spell: spellMode,
           ids: state.battle.units.filter((u) => isSpellTarget(spellMode, u)).map((u) => u.id),
         },
       };
@@ -2561,6 +2770,15 @@ buildBarracksBtn.addEventListener('click', () => {
   socket.emit('action', { roomId, action: { type: 'build_barracks' } });
 });
 
+// M3: Гильдия магов → action { type: "build_mage_guild" }
+if (buildMageGuildBtn) {
+  buildMageGuildBtn.addEventListener('click', () => {
+    if (!canActInAdventure()) return;
+    playSfx('click');
+    socket.emit('action', { roomId, action: { type: 'build_mage_guild' } });
+  });
+}
+
 // Recruit pikeman → action { type: "recruit_pikeman" }
 recruitPikemanBtn.addEventListener('click', () => {
   if (!canActInAdventure()) return;
@@ -2728,9 +2946,12 @@ if (defendBtn) {
 function toggleSpellMode(name) {
   const currentUnit = myBattleUnit();
   if (!currentUnit) return;
+  const info = SPELL_UI[name];
+  if (!info) return;
   const battle = state && state.battle ? state.battle : null;
   const mana = battle && battle.mana ? battle.mana[myPlayerId] : null;
-  if (typeof mana !== 'number' || mana < SPELL_UI[name].cost) return;
+  if (typeof mana !== 'number' || mana < info.cost) return;
+  if (info.requiresMageGuild && !hasMageGuild(battle)) return;
   playSfx('click');
   spellMode = spellMode === name ? null : name;
   renderAll();
@@ -2742,6 +2963,14 @@ if (spellBtn) {
 
 if (healBtn) {
   healBtn.addEventListener('click', () => toggleSpellMode('heal'));
+}
+
+if (lightningBtn) {
+  lightningBtn.addEventListener('click', () => toggleSpellMode('lightning'));
+}
+
+if (hasteBtn) {
+  hasteBtn.addEventListener('click', () => toggleSpellMode('haste'));
 }
 
 // Ступень D: найм стрелка → action { type: recruit_archer }
@@ -2970,6 +3199,8 @@ function emitJoin() {
   const payload = vsAiMode
     ? { roomId, sessionId: activeSessionId, vsAi: true }
     : { roomId, sessionId: activeSessionId };
+  // M1: новый клиент явно запрашивает профиль m1 (Удача/Боевой дух); старые клиенты — base.
+  payload.rulesVersion = 1;
   socket.emit('join_room', payload);
 }
 
@@ -3294,6 +3525,22 @@ socket.on('state_update', (payload) => {
   lastActionId = payload.actionId;
   // Ступень F3: новая позиция героя/захваченные шахты расширяют обзор и память тумана.
   updateFog();
+
+  // M2: святилище выдаёт артефакт сразу при наезде. Сравниваем состояние до/после:
+  // свой герой — тост и журнал, герой соперника — только журнал. При первом снимке
+  // (oldState === null) и при state_sync/game_start уведомлений нет.
+  if (oldState && Array.isArray(state.players)) {
+    for (const player of state.players) {
+      if (!player) continue;
+      for (const artifactId of newlyGainedArtifacts(oldState, state, player.id)) {
+        const artifactName = t('artifact.' + artifactId);
+        log(t('shrine.found', { artifact: artifactName }), undefined, 'event');
+        if (player.id === myPlayerId) {
+          showToast(t('shrine.toast', { artifact: artifactName }));
+        }
+      }
+    }
+  }
 
   // Ступень J1: в журнал — человеческие фразы вместо сырого JSON (сам state не печатаем).
   const nextTurn = turnName(payload.state.currentPlayerId);
