@@ -16,8 +16,11 @@
 // Уровень героя (hero.level, старт 1) даёт +1 к атаке и +1 к защите его юнитов в бою (server/battle.js).
 // Шаг H3: большая карта 24×18 (432 тайла), симметричные старты (1,1)/(22,16) и города (1,0)/(22,17),
 // дополнительные шахты, сундуки и смешанные отряды (включая кавалерию и магов H1).
+// Ступень P1: случайная симметричная карта 24×18 по seed (server/map_gen.js);
+// без options.mapSeed (или при неудаче генератора) — прежняя фиксированная карта.
 
 const battleLogic = require('./battle');
+const mapGen = require('./map_gen');
 
 const MAP_WIDTH = 24;
 const MAP_HEIGHT = 18;
@@ -185,10 +188,15 @@ function heroHasVisitedShrine(hero, tileIndex) {
  * Возвращает новый plain-объект ровно по схеме GameState.
  * socketId здесь пустые: реальные socket.id проставляет rooms.js при старте игры.
  *
+ * Ступень P1: options.mapSeed (целое) — случайная симметричная карта 24×18 из
+ * server/map_gen.js; без seed или при неудаче генератора (20 попыток не дали
+ * связной раскладки) — стандартная фиксированная карта, как раньше.
+ *
  * @param {string} roomId
+ * @param {{ mapSeed?: number }} [options]
  * @returns {object} GameState
  */
-function createInitialState(roomId) {
+function createInitialState(roomId, options = {}) {
   const tiles = [];
   for (let y = 0; y < MAP_HEIGHT; y++) {
     for (let x = 0; x < MAP_WIDTH; x++) {
@@ -206,32 +214,48 @@ function createInitialState(roomId) {
   // Внутренний помощник: индекс тайла = y * width + x. В state не попадает.
   const tileAt = (x, y) => tiles[y * MAP_WIDTH + x];
 
-  for (const pos of FOREST_TILES) {
-    tileAt(pos.x, pos.y).terrain = 'forest';
-  }
-
-  for (const pos of MINE_TILES) {
-    tileAt(pos.x, pos.y).object = 'mine';
-  }
-
-  // H2: сундуки — object 'chest' без владельца и охраны
-  for (const pos of CHEST_TILES) {
-    tileAt(pos.x, pos.y).object = 'chest';
-  }
-
-  // M2: святилища — object 'shrine' без новых полей тайла
-  for (const pos of SHRINE_TILES) {
-    tileAt(pos.x, pos.y).object = 'shrine';
-  }
-
-  for (const m of MONSTER_TILES) {
-    const tile = tileAt(m.x, m.y);
+  // Ступень E6: одиночный монстр остаётся в формате { type, count } (обратная совместимость
+  // со старыми тестами и снапшотами), смешанный отряд — { stacks: [{ type, count }, ...] }.
+  const setMonster = (tile, m) => {
     tile.object = 'monster';
-    // Ступень E6: одиночный монстр остаётся в формате { type, count } (обратная совместимость
-    // со старыми тестами и снапшотами), смешанный отряд — { stacks: [{ type, count }, ...] }.
     tile.monster = Array.isArray(m.stacks)
       ? { stacks: m.stacks.map((s) => ({ type: s.type, count: s.count })) }
       : { type: m.type, count: m.count };
+  };
+
+  // Ступень P1: случайная карта по seed; без seed или при неудаче генератора — фиксированная.
+  const mapSeed = options && Number.isInteger(options.mapSeed) ? options.mapSeed : null;
+  const generated = mapSeed === null ? null : mapGen.generateLayout(mapSeed);
+  const layout = generated && generated.ok ? generated.layout : null;
+
+  if (layout) {
+    for (const pos of layout.forests) tileAt(pos.x, pos.y).terrain = 'forest';
+    for (const pos of layout.mines) tileAt(pos.x, pos.y).object = 'mine';
+    for (const pos of layout.chests) tileAt(pos.x, pos.y).object = 'chest';
+    for (const pos of layout.shrines) tileAt(pos.x, pos.y).object = 'shrine';
+    for (const m of layout.monsters) setMonster(tileAt(m.x, m.y), m);
+  } else {
+    for (const pos of FOREST_TILES) {
+      tileAt(pos.x, pos.y).terrain = 'forest';
+    }
+
+    for (const pos of MINE_TILES) {
+      tileAt(pos.x, pos.y).object = 'mine';
+    }
+
+    // H2: сундуки — object 'chest' без владельца и охраны
+    for (const pos of CHEST_TILES) {
+      tileAt(pos.x, pos.y).object = 'chest';
+    }
+
+    // M2: святилища — object 'shrine' без новых полей тайла
+    for (const pos of SHRINE_TILES) {
+      tileAt(pos.x, pos.y).object = 'shrine';
+    }
+
+    for (const m of MONSTER_TILES) {
+      setMonster(tileAt(m.x, m.y), m);
+    }
   }
 
   tileAt(P1_TOWN.x, P1_TOWN.y).object = 'town';

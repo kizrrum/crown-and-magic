@@ -79,6 +79,8 @@ const RU = {
   'lobby.particlesLow': 'Мало',
   'lobby.particlesMedium': 'Средне',
   'lobby.particlesHigh': 'Много',
+  // Ступень P1: чекбокс случайной симметричной карты 24×18
+  'lobby.randomMap': 'Случайная карта',
   'spectator.badge': 'Режим наблюдателя',
   'spectator.leave': 'Выйти в лобби',
   'spectator.connecting': 'Подключение к комнате {room} как наблюдатель…',
@@ -411,6 +413,8 @@ const EN = {
   'lobby.particlesLow': 'Low',
   'lobby.particlesMedium': 'Medium',
   'lobby.particlesHigh': 'High',
+  // P1: random symmetric 24×18 map checkbox
+  'lobby.randomMap': 'Random map',
   'spectator.badge': 'Spectator mode',
   'spectator.leave': 'Back to lobby',
   'spectator.connecting': 'Connecting to room {room} as a spectator…',

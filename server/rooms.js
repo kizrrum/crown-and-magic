@@ -1,9 +1,18 @@
 // Управление комнатами: создание, вход, список.
 // Состояние комнат хранится только в памяти процесса.
 
+const crypto = require('crypto');
 const engine = require('./engine');
 
 const rooms = new Map();
+
+// Ступень P1: случайная симметричная карта (server/map_gen.js). Seed генерируется
+// только по явному флагу randomMap: true в join_room (и заново на «Реванш»).
+const MAP_SEED_RANGE = 0x7fffffff;
+
+function drawMapSeed() {
+  return crypto.randomInt(0, MAP_SEED_RANGE);
+}
 
 /**
  * Вход игрока в комнату. Комната создаётся при первом входе.
@@ -22,13 +31,15 @@ const rooms = new Map();
  * @param {string} roomId
  * @param {string} socketId
  * @param {string} [sessionId] - идентификатор сессии клиента (sessionStorage); опционален
- * @param {{ vsAi?: boolean, rulesVersion?: number }} [options] - vsAi: комната против бота;
- *   rulesVersion: 1 — M1-правила боёв (Удача/Боевой дух), иначе base
+ * @param {{ vsAi?: boolean, rulesVersion?: number, randomMap?: boolean }} [options] - vsAi: комната против бота;
+ *   rulesVersion: 1 — M1-правила боёв (Удача/Боевой дух), иначе base;
+ *   randomMap: true — случайная симметричная карта 24×18 (seed создаёт crypto.randomInt)
  * @returns {{ room: object, playerId: string, waiting: boolean, reconnected: boolean } | { error: string }}
  */
 function joinRoom(roomId, socketId, sessionId, options = {}) {
   const vsAi = Boolean(options && options.vsAi === true);
   const rulesVersion = options && options.rulesVersion === 1 ? 1 : 0;
+  const randomMap = Boolean(options && options.randomMap === true);
   let room = rooms.get(roomId);
   if (!room) {
     room = { roomId, players: [], started: false, state: null };
@@ -36,6 +47,12 @@ function joinRoom(roomId, socketId, sessionId, options = {}) {
   }
   // M1 включается только по явному запросу нового клиента; старые комнаты/тесты — base.
   if (rulesVersion === 1 && !room.started && !room.state) room.rulesVersion = 1;
+  // Ступень P1: случайная карта включается только по явному флагу и только до старта;
+  // без флага комнаты (и все старые тесты) получают прежнюю фиксированную карту.
+  if (randomMap && !room.started && !room.state) {
+    room.randomMap = true;
+    if (!Number.isInteger(room.mapSeed)) room.mapSeed = drawMapSeed();
+  }
 
   const sid = typeof sessionId === 'string' && sessionId !== '' ? sessionId : null;
 
@@ -271,6 +288,11 @@ function exportRooms() {
     };
     if (room.vsAi === true) entry.vsAi = true;
     if (room.rulesVersion === 1) entry.rulesVersion = 1;
+    // Ступень P1: флаг случайной карты и её seed пишутся только для таких комнат.
+    if (room.randomMap === true) {
+      entry.randomMap = true;
+      if (Number.isInteger(room.mapSeed)) entry.mapSeed = room.mapSeed;
+    }
     out.push(entry);
   }
   return out;
@@ -368,6 +390,11 @@ function importRooms(list) {
     // Ступень I3: признак AI-комнаты восстанавливается (по флагу или по участнику-боту).
     if (item.vsAi === true || players.some((p) => p.isAi === true)) restoredRoom.vsAi = true;
     if (item.rulesVersion === 1) restoredRoom.rulesVersion = 1;
+    // Ступень P1: комната со случайной картой восстанавливает флаг и seed.
+    if (item.randomMap === true) {
+      restoredRoom.randomMap = true;
+      restoredRoom.mapSeed = Number.isInteger(item.mapSeed) ? item.mapSeed : drawMapSeed();
+    }
     rooms.set(roomId, restoredRoom);
     restored += 1;
   }
@@ -407,7 +434,11 @@ function roomColors(room) {
 
 // Начальное состояние партии комнаты: socket.id участников и их цвета знамён.
 function createStateForRoom(room) {
-  const state = engine.createInitialState(room.roomId);
+  // Ступень P1: случайная карта комнаты строится по её seed, иначе — стандартная.
+  const state =
+    room.randomMap === true && Number.isInteger(room.mapSeed)
+      ? engine.createInitialState(room.roomId, { mapSeed: room.mapSeed })
+      : engine.createInitialState(room.roomId);
   for (const statePlayer of state.players) {
     const member = room.players.find((p) => p.id === statePlayer.id);
     if (!member) continue;
@@ -443,6 +474,8 @@ function restartRoom(roomId) {
   if (room.state.phase !== 'gameOver') return { error: 'wrong_phase' };
   if (room.animationLock && room.animationLock.timer) clearTimeout(room.animationLock.timer);
   room.animationLock = null;
+  // Ступень P1: в комнате со случайной картой «Реванш» строит новую карту (новый seed).
+  if (room.randomMap === true) room.mapSeed = drawMapSeed();
   room.state = createStateForRoom(room);
   return { state: room.state };
 }

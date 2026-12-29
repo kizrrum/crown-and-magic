@@ -282,10 +282,11 @@ io.on('connection', (socket) => {
   // Ступень K1: лобби сразу получает актуальную статистику (включая activeRooms).
   socket.emit('stats_update', statsPayload());
 
-  // Клиент → Сервер: join_room { roomId, sessionId?, vsAi? }
+  // Клиент → Сервер: join_room { roomId, sessionId?, vsAi?, rulesVersion?, randomMap? }
   // sessionId (ступень A) — идентификатор сессии клиента (sessionStorage).
   // Если он уже привязан к игроку комнаты — это переподключение (reconnected: true).
   // vsAi (ступень I3) — true: новая комната сразу стартует с ботом p2 (режим «Против ИИ»).
+  // randomMap (ступень P1) — true: случайная симметричная карта 24×18 (seed создаёт rooms.js).
   socket.on('join_room', (payload) => {
     const roomId =
       payload && typeof payload.roomId === 'string' ? payload.roomId.trim() : '';
@@ -293,6 +294,7 @@ io.on('connection', (socket) => {
       payload && typeof payload.sessionId === 'string' ? payload.sessionId : undefined;
     const vsAi = Boolean(payload && payload.vsAi === true);
     const rulesVersion = payload && payload.rulesVersion === 1 ? 1 : 0;
+    const randomMap = Boolean(payload && payload.randomMap === true);
 
     if (!roomId) {
       console.log(`[lobby] rejected join room= socket=${socket.id} reason=roomId is required`);
@@ -340,8 +342,13 @@ io.on('connection', (socket) => {
     }
 
     // base-комнаты идут прежним путём (без rulesVersion); m1 передаёт профиль явно.
-    const result =
-      rulesVersion === 1
+    // Ступень P1: randomMap: true — только по явному флагу клиента (отдельная ветка,
+    // прежние вызовы joinRoom остались нетронутыми).
+    const randomMapOptions = { vsAi, randomMap: true };
+    if (rulesVersion === 1) randomMapOptions.rulesVersion = 1;
+    const result = randomMap
+      ? rooms.joinRoom(roomId, socket.id, sessionId, randomMapOptions)
+      : rulesVersion === 1
         ? rooms.joinRoom(roomId, socket.id, sessionId, { vsAi, rulesVersion: 1 })
         : rooms.joinRoom(roomId, socket.id, sessionId, { vsAi });
     if (result.error) {
@@ -354,6 +361,10 @@ io.on('connection', (socket) => {
     if (room.animationLock === undefined) room.animationLock = null;
     cancelReap(room);
     socket.join(roomId);
+    // Ступень P1: лог случайной карты (seed живёт только в комнате).
+    if (!reconnected && room.randomMap === true) {
+      console.log(`[lobby] random map room=${roomId} seed=${room.mapSeed}`);
+    }
     // Ступень B: новый слот или новая партия меняют снапшот (reconnect — нет)
     if (!reconnected) persistence.markDirty();
 

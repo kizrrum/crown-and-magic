@@ -253,6 +253,8 @@ const lobbyCreateBtn = document.getElementById('lobby-create');
 const lobbyJoinBtn = document.getElementById('lobby-join');
 // Ступень I3: кнопка «Играть против ИИ» (комната с ботом p2)
 const lobbyVsAiBtn = document.getElementById('lobby-vs-ai');
+// Ступень P1: чекбокс «Случайная карта» (флаг randomMap в join_room)
+const lobbyRandomMapInput = document.getElementById('lobby-random-map');
 // Ступень J1: тост с человеческим текстом ошибки (исчезает через 2.5 с)
 const toastEl = document.getElementById('toast');
 // Ступень J2: кнопка «Правила» в шапке и модальное окно #rules-modal
@@ -3642,6 +3644,8 @@ function emitJoin() {
     : { roomId, sessionId: activeSessionId };
   // M1: новый клиент явно запрашивает профиль m1 (Удача/Боевой дух); старые клиенты — base.
   payload.rulesVersion = 1;
+  // Ступень P1: отмеченный чекбокс лобби просит случайную симметричную карту 24×18.
+  if (lobbyRandomMapInput && lobbyRandomMapInput.checked) payload.randomMap = true;
   socket.emit('join_room', payload);
 }
 

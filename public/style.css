@@ -1907,3 +1907,29 @@ main {
   }
 }
 
+/* Ступень P1: чекбокс «Случайная карта» в лобби (флаг randomMap в join_room). */
+.lobby-random-map {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  font-size: 13px;
+  color: #e8dcc0;
+  cursor: pointer;
+  user-select: none;
+}
+
+.lobby-random-map input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: #d6a43a;
+  cursor: pointer;
+}
+
+.lobby-random-map:focus-within {
+  outline: 2px solid #ffd866;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+

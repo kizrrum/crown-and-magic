@@ -42,6 +42,11 @@
         <button id="lobby-particles-medium" class="lobby-particles-btn" type="button" data-quality="medium" aria-pressed="true" data-i18n="lobby.particlesMedium">Средне</button>
         <button id="lobby-particles-high" class="lobby-particles-btn" type="button" data-quality="high" aria-pressed="false" data-i18n="lobby.particlesHigh">Много</button>
       </div>
+      <!-- Ступень P1: случайная симметричная карта 24×18 (флаг randomMap в join_room) -->
+      <label class="lobby-random-map" for="lobby-random-map">
+        <input id="lobby-random-map" type="checkbox" checked />
+        <span data-i18n="lobby.randomMap">Случайная карта</span>
+      </label>
       <div id="lobby-form" class="lobby-row">
         <label class="lobby-label" for="lobby-room-code">Код комнаты</label>
         <input id="lobby-room-code" class="lobby-input" type="text" maxlength="24" placeholder="например cm-4821" autocomplete="off" spellcheck="false" />
