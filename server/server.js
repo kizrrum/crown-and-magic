@@ -36,8 +36,13 @@ app.get('/api/stats', (req, res) => {
 });
 
 // Снимок статистики: счётчики из stats.js + число комнат в памяти прямо сейчас.
+// Ступень N2: liveRooms — список идущих партий для лобби наблюдателя (старые поля не меняются).
 function statsPayload() {
-  return { ...stats.getStats(), activeRooms: rooms.listRooms().length };
+  return {
+    ...stats.getStats(),
+    activeRooms: rooms.listRooms().length,
+    liveRooms: rooms.listLiveRooms(),
+  };
 }
 
 // Ступень K1: завершённая партия учитывается ровно один раз (room.statsRecorded).
@@ -48,10 +53,14 @@ function recordGameOver(room) {
   room.statsRecorded = true;
   const vsAi = room.vsAi === true;
   const human = vsAi ? room.players.find((p) => !p.isAi) : null;
+  // Ступень N1: цвет знамени победителя и число ходов партии (engine.turnNumber).
+  const winner = room.state.players.find((p) => p.id === room.state.winnerId) || null;
   stats.recordGame({
     vsAi,
     winnerId: room.state.winnerId,
     humanId: human ? human.id : undefined,
+    winnerColor: winner ? winner.color : undefined,
+    turns: Number.isInteger(room.state.turnNumber) ? room.state.turnNumber : 0,
   });
   io.emit('stats_update', statsPayload());
   return true;
@@ -291,6 +300,35 @@ io.on('connection', (socket) => {
       return;
     }
 
+    // Ступень N2: вход наблюдателем — без слота игрока и без места в комнате.
+    // Сокет попадает в Socket.IO-комнату (получает state_update/battle_update),
+    // но не в room.players: room_full, markDisconnected/reap и animationLock его не видят.
+    // Без spectate поведение прежнее: в идущую комнату по-прежнему room_already_started.
+    if (payload && payload.spectate === true) {
+      const watched = rooms.getRoom(roomId);
+      if (!watched) {
+        console.log(`[spectate] rejected room=${roomId} socket=${socket.id} reason=no_room`);
+        socket.emit('action_rejected', { reason: 'no_room' });
+        return;
+      }
+      if (!watched.started || !watched.state) {
+        console.log(`[spectate] rejected room=${roomId} socket=${socket.id} reason=no_game`);
+        socket.emit('action_rejected', { reason: 'no_game' });
+        return;
+      }
+      socket.join(roomId);
+      rooms.addSpectator(roomId, socket.id);
+      socket.emit('room_joined', {
+        role: 'spectator',
+        roomId,
+        waiting: false,
+        reconnected: false,
+      });
+      socket.emit('state_sync', { state: watched.state });
+      console.log(`[spectate] joined room=${roomId} socket=${socket.id}`);
+      return;
+    }
+
     // Старый socketId игрока (нужен для замены в animationLock при переподключении)
     let previousSocketId = null;
     if (sessionId) {
@@ -380,7 +418,8 @@ io.on('connection', (socket) => {
     // b) игрок этого сокета
     const player = room.state.players.find((p) => p.socketId === socket.id);
     if (!player) {
-      reject('not_in_room');
+      // Ступень N2: зритель в комнате есть, но слот игрока ему не принадлежит.
+      reject(rooms.isSpectator(roomId, socket.id) ? 'spectator_readonly' : 'not_in_room');
       return;
     }
 
@@ -444,7 +483,8 @@ io.on('connection', (socket) => {
     // b) игрок этого сокета
     const player = room.state.players.find((p) => p.socketId === socket.id);
     if (!player) {
-      reject('not_in_room');
+      // Ступень N2: зритель не может ни атаковать, ни колдовать.
+      reject(rooms.isSpectator(roomId, socket.id) ? 'spectator_readonly' : 'not_in_room');
       return;
     }
 
@@ -563,7 +603,8 @@ io.on('connection', (socket) => {
     }
     const member = room.players.find((p) => p.socketId === socket.id);
     if (!member) {
-      reject('not_in_room');
+      // Ступень N2: зрителю цвет знамени менять нечего.
+      reject(rooms.isSpectator(roomId, socket.id) ? 'spectator_readonly' : 'not_in_room');
       return;
     }
 
@@ -624,7 +665,8 @@ io.on('connection', (socket) => {
     }
     const member = room.players.find((p) => p.socketId === socket.id);
     if (!member) {
-      reject('not_in_room');
+      // Ступень N2: зритель не может перезапускать чужую партию.
+      reject(rooms.isSpectator(roomId, socket.id) ? 'spectator_readonly' : 'not_in_room');
       return;
     }
 
@@ -644,6 +686,16 @@ io.on('connection', (socket) => {
   });
 
 
+  // Клиент → Сервер: leave_spectate { roomId } (ступень N2: зритель вернулся в лобби).
+  // Слот игрока зритель не занимал, поэтому комната, её состояние и animationLock не меняются:
+  // просто убираем сокет из зрителей и из Socket.IO-комнаты (рассылка ему больше не идёт).
+  socket.on('leave_spectate', (payload) => {
+    const roomId = payload && typeof payload.roomId === 'string' ? payload.roomId.trim() : '';
+    rooms.removeSpectator(socket.id);
+    if (roomId) socket.leave(roomId);
+    console.log(`[spectate] left room=${roomId} socket=${socket.id}`);
+  });
+
   // Клиент → Сервер: animation_complete { roomId, actionId }
   // Подтверждение окончания анимации после state_update / battle_update.
   socket.on('animation_complete', (payload) => {
@@ -657,6 +709,9 @@ io.on('connection', (socket) => {
 
   socket.on('disconnect', (reason) => {
     console.log(`[socket] disconnected: ${socket.id} (${reason})`);
+    // Ступень N2: зритель не занимает слот, поэтому markDisconnected его не видит —
+    // убираем его из списка наблюдателей отдельно (reap и слоты игроков не затрагиваются).
+    rooms.removeSpectator(socket.id);
     const info = rooms.markDisconnected(socket.id);
     if (!info) return;
     const { room, bothDisconnected } = info;

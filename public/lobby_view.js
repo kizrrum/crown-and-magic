@@ -85,6 +85,7 @@ export function roomRejectedMessage(reason, roomId, lang = null) {
 }
 
 // Шаг H3: адрес страницы без параметра ?room= (остальные параметры и #hash сохраняются).
+// Ступень N2: вместе с комнатой убирается и ?spectate= — режим наблюдателя живёт только в ссылке.
 // Чистая функция: принимает location-подобный объект (pathname, search, hash).
 export function stripRoomFromLocation(location) {
   const loc = location && typeof location === 'object' ? location : {};
@@ -93,6 +94,7 @@ export function stripRoomFromLocation(location) {
   const hash = typeof loc.hash === 'string' ? loc.hash : '';
   const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
   params.delete('room');
+  params.delete('spectate');
   const query = params.toString();
   return pathname + (query ? '?' + query : '') + hash;
 }

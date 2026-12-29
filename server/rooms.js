@@ -162,6 +162,70 @@ function listRooms() {
   }));
 }
 
+/**
+ * Ступень N2: список идущих (ещё не завершённых) партий для лобби наблюдателя.
+ * В список попадают только запущенные комнаты с состоянием и фазой не gameOver:
+ * завершённую партию смотреть нечего, а ожидающая второго игрока — ещё не партия.
+ * Цвета знамён берутся из state (истина партии), фолбэк — цвета комнаты.
+ *
+ * @returns {Array<{ roomId: string, vsAi: boolean, colors: { p1: string | null, p2: string | null }, turnNumber: number, phase: string }>}
+ */
+function listLiveRooms() {
+  const out = [];
+  for (const [, room] of rooms) {
+    if (!room || !room.started || !room.state) continue;
+    if (room.state.phase === 'gameOver') continue;
+    const fallback = roomColors(room);
+    const colors = { p1: fallback.p1, p2: fallback.p2 };
+    if (Array.isArray(room.state.players)) {
+      for (const id of ['p1', 'p2']) {
+        const statePlayer = room.state.players.find((p) => p && p.id === id);
+        if (statePlayer && isPlayerColor(statePlayer.color)) colors[id] = statePlayer.color;
+      }
+    }
+    out.push({
+      roomId: room.roomId,
+      vsAi: room.vsAi === true,
+      colors,
+      turnNumber: Number.isInteger(room.state.turnNumber) ? room.state.turnNumber : 1,
+      phase: typeof room.state.phase === 'string' ? room.state.phase : 'adventure',
+    });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Ступень N2: наблюдатели комнаты (без слота игрока)
+// ---------------------------------------------------------------------------
+
+// Список сокетов-зрителей хранится в ленивом Set room.spectators: обычные комнаты
+// (без зрителей) не меняются, а зрители не попадают в room.players и не влияют на
+// room_full, markDisconnected/reap и animationLock.waitingFor.
+function addSpectator(roomId, socketId) {
+  const room = rooms.get(roomId);
+  if (!room || typeof socketId !== 'string' || socketId === '') return false;
+  if (!room.spectators) room.spectators = new Set();
+  room.spectators.add(socketId);
+  return true;
+}
+
+// Убрать сокет из зрителей (возврат в лобби или disconnect). Комната не удаляется.
+function removeSpectator(socketId) {
+  if (typeof socketId !== 'string' || socketId === '') return null;
+  for (const [, room] of rooms) {
+    if (!room.spectators || !room.spectators.has(socketId)) continue;
+    room.spectators.delete(socketId);
+    return room.roomId;
+  }
+  return null;
+}
+
+function isSpectator(roomId, socketId) {
+  const room = rooms.get(roomId);
+  if (!room || !room.spectators) return false;
+  return room.spectators.has(socketId);
+}
+
 /** Удаление комнаты (ступень A: устаревание после грейс-периода). */
 function deleteRoom(roomId) {
   return rooms.delete(roomId);
@@ -389,6 +453,11 @@ module.exports = {
   markDisconnected,
   deleteRoom,
   listRooms,
+  // Ступень N2: идущие партии и наблюдатели
+  listLiveRooms,
+  addSpectator,
+  removeSpectator,
+  isSpectator,
   getRoom,
   exportRooms,
   importRooms,

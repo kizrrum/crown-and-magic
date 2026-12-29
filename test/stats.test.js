@@ -13,6 +13,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const stats = require('../server/stats');
+const engine = require('../server/engine');
 
 const PROJECT_ROOT = path.join(__dirname, '..');
 const PUBLIC_DIR = path.join(PROJECT_ROOT, 'public');
@@ -34,8 +35,39 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// N1: полная v2-форма статистики (нули по всем счётчикам, включая расширенные).
 function zeros() {
-  return { totalFinished: 0, pvpFinished: 0, aiHumanWins: 0, aiBotWins: 0 };
+  return {
+    totalFinished: 0,
+    pvpFinished: 0,
+    aiHumanWins: 0,
+    aiBotWins: 0,
+    p1Wins: 0,
+    p2Wins: 0,
+    winsByColor: { blue: 0, red: 0, green: 0, gold: 0 },
+    totalTurns: 0,
+    avgTurns: 0,
+  };
+}
+
+// N1: ожидаемая статистика = нули + патч (вложенный winsByColor патчится целиком).
+function fullStats(patch) {
+  return { ...zeros(), ...(patch || {}) };
+}
+
+function colors(blue, red, green, gold) {
+  return { blue: blue || 0, red: red || 0, green: green || 0, gold: gold || 0 };
+}
+
+// N1: payload /api/stats и stats_update = публичная статистика + activeRooms.
+// N2: добавлен список идущих партий liveRooms (по умолчанию пустой — в этих сценариях
+// идущих партий нет: комнаты либо ждут соперника, либо уже завершены).
+function payloadStats(activeRooms, patch, liveRooms) {
+  return {
+    ...fullStats(patch),
+    activeRooms: activeRooms || 0,
+    liveRooms: Array.isArray(liveRooms) ? liveRooms : [],
+  };
 }
 
 // Временная папка для stats.json (не homework/data/): удаляется после всех тестов файла.
@@ -67,58 +99,65 @@ describe('K1: server/stats.js — подсчёт счётчиков', () => {
     assert.equal(fs.existsSync(file), false, 'отсутствующий файл не создаётся до первой партии');
   });
 
-  it('recordGame: PvP, победы человека над ИИ и победы ИИ-стороны', () => {
+  it('recordGame: PvP, победы человека над ИИ и победы ИИ-стороны (K1-счётчики)', () => {
     stats.init({ filePath: tmpFile('count-mix.json'), disabled: true });
 
     // PvP-партии (в т.ч. если герой погиб от монстра — это всё равно PvP)
-    assert.deepEqual(stats.recordGame({ vsAi: false, winnerId: 'p1' }), {
-      totalFinished: 1,
-      pvpFinished: 1,
-      aiHumanWins: 0,
-      aiBotWins: 0,
-    });
-    assert.deepEqual(stats.recordGame({ vsAi: false, winnerId: 'neutral' }), {
-      totalFinished: 2,
-      pvpFinished: 2,
-      aiHumanWins: 0,
-      aiBotWins: 0,
-    });
+    assert.deepEqual(
+      stats.recordGame({ vsAi: false, winnerId: 'p1' }),
+      fullStats({ totalFinished: 1, pvpFinished: 1, p1Wins: 1 })
+    );
+    assert.deepEqual(
+      stats.recordGame({ vsAi: false, winnerId: 'neutral' }),
+      fullStats({ totalFinished: 2, pvpFinished: 2, p1Wins: 1 })
+    );
 
     // человек (p1) победил ИИ
-    assert.deepEqual(stats.recordGame({ vsAi: true, winnerId: 'p1', humanId: 'p1' }), {
-      totalFinished: 3,
-      pvpFinished: 2,
-      aiHumanWins: 1,
-      aiBotWins: 0,
-    });
+    assert.deepEqual(
+      stats.recordGame({ vsAi: true, winnerId: 'p1', humanId: 'p1' }),
+      fullStats({ totalFinished: 3, pvpFinished: 2, aiHumanWins: 1, p1Wins: 2 })
+    );
     // humanId не передан — по умолчанию человек p1
-    assert.deepEqual(stats.recordGame({ vsAi: true, winnerId: 'p1' }), {
-      totalFinished: 4,
-      pvpFinished: 2,
-      aiHumanWins: 2,
-      aiBotWins: 0,
-    });
+    assert.deepEqual(
+      stats.recordGame({ vsAi: true, winnerId: 'p1' }),
+      fullStats({ totalFinished: 4, pvpFinished: 2, aiHumanWins: 2, p1Wins: 3 })
+    );
     // бот p2 победил
-    assert.deepEqual(stats.recordGame({ vsAi: true, winnerId: 'p2', humanId: 'p1' }), {
-      totalFinished: 5,
-      pvpFinished: 2,
-      aiHumanWins: 2,
-      aiBotWins: 1,
-    });
+    assert.deepEqual(
+      stats.recordGame({ vsAi: true, winnerId: 'p2', humanId: 'p1' }),
+      fullStats({
+        totalFinished: 5,
+        pvpFinished: 2,
+        aiHumanWins: 2,
+        aiBotWins: 1,
+        p1Wins: 3,
+        p2Wins: 1,
+      })
+    );
     // герой человека погиб от монстра в AI-партии — победа ИИ-стороны
-    assert.deepEqual(stats.recordGame({ vsAi: true, winnerId: 'neutral', humanId: 'p1' }), {
-      totalFinished: 6,
-      pvpFinished: 2,
-      aiHumanWins: 2,
-      aiBotWins: 2,
-    });
+    assert.deepEqual(
+      stats.recordGame({ vsAi: true, winnerId: 'neutral', humanId: 'p1' }),
+      fullStats({
+        totalFinished: 6,
+        pvpFinished: 2,
+        aiHumanWins: 2,
+        aiBotWins: 2,
+        p1Wins: 3,
+        p2Wins: 1,
+      })
+    );
     // нестандартный humanId: сравнивается именно с ним
-    assert.deepEqual(stats.recordGame({ vsAi: true, winnerId: 'p2', humanId: 'p2' }), {
-      totalFinished: 7,
-      pvpFinished: 2,
-      aiHumanWins: 3,
-      aiBotWins: 2,
-    });
+    assert.deepEqual(
+      stats.recordGame({ vsAi: true, winnerId: 'p2', humanId: 'p2' }),
+      fullStats({
+        totalFinished: 7,
+        pvpFinished: 2,
+        aiHumanWins: 3,
+        aiBotWins: 2,
+        p1Wins: 3,
+        p2Wins: 2,
+      })
+    );
   });
 
   it('инвариант totalFinished = pvpFinished + aiHumanWins + aiBotWins; мусор не меняет счётчики', () => {
@@ -129,21 +168,27 @@ describe('K1: server/stats.js — подсчёт счётчиков', () => {
     const s = stats.getStats();
     assert.equal(s.totalFinished, 3);
     assert.equal(s.totalFinished, s.pvpFinished + s.aiHumanWins + s.aiBotWins);
+    assert.ok(s.p1Wins + s.p2Wins <= s.totalFinished);
 
     const before = stats.getStats();
     for (const bad of [null, undefined, 'pvp', 42, true, []]) {
       assert.deepEqual(stats.recordGame(bad), before, `мусорный вход ${String(bad)} игнорируется`);
     }
     // пустой объект — завершённая PvP-партия (счётчик totalFinished растёт, сумма сходится)
-    assert.deepEqual(stats.recordGame({}), {
-      totalFinished: 4,
-      pvpFinished: 2,
-      aiHumanWins: 1,
-      aiBotWins: 1,
-    });
+    assert.deepEqual(
+      stats.recordGame({}),
+      fullStats({
+        totalFinished: 4,
+        pvpFinished: 2,
+        aiHumanWins: 1,
+        aiBotWins: 1,
+        p1Wins: 2,
+        p2Wins: 1,
+      })
+    );
   });
 
-  it('getStats возвращает копию: внешняя мутация не меняет модуль', () => {
+  it('getStats возвращает глубокую копию: внешняя мутация не меняет модуль', () => {
     stats.init({ filePath: tmpFile('count-copy.json'), disabled: true });
     stats.recordGame({ vsAi: false, winnerId: 'p1' });
     const copy = stats.getStats();
@@ -151,15 +196,18 @@ describe('K1: server/stats.js — подсчёт счётчиков', () => {
     copy.pvpFinished = 999;
     copy.aiHumanWins = 999;
     copy.aiBotWins = 999;
-    assert.deepEqual(stats.getStats(), {
-      totalFinished: 1,
-      pvpFinished: 1,
-      aiHumanWins: 0,
-      aiBotWins: 0,
-    });
+    copy.p1Wins = 999;
+    copy.p2Wins = 999;
+    copy.totalTurns = 999;
+    copy.avgTurns = 999;
+    copy.winsByColor.blue = 999;
+    assert.deepEqual(
+      stats.getStats(),
+      fullStats({ totalFinished: 1, pvpFinished: 1, p1Wins: 1 })
+    );
   });
 
-  it('normalizeCount: только неотрицательные целые, остальное — 0', () => {
+  it('normalizeCount / normalizeWinsByColor / computeAvgTurns / emptyStats', () => {
     assert.equal(stats.normalizeCount(0), 0);
     assert.equal(stats.normalizeCount(5), 5);
     assert.equal(stats.normalizeCount(2.9), 2);
@@ -169,7 +217,372 @@ describe('K1: server/stats.js — подсчёт счётчиков', () => {
     assert.equal(stats.normalizeCount(undefined), 0);
     assert.equal(stats.normalizeCount(Infinity), 0);
     assert.equal(stats.normalizeCount(NaN), 0);
+
+    assert.deepEqual(stats.COLOR_KEYS, ['blue', 'red', 'green', 'gold']);
+    assert.deepEqual(stats.normalizeWinsByColor(undefined), colors());
+    assert.deepEqual(stats.normalizeWinsByColor('blue'), colors());
+    assert.deepEqual(stats.normalizeWinsByColor([1, 2, 3]), colors());
+    assert.deepEqual(
+      stats.normalizeWinsByColor({ blue: 3, red: -2, green: 'x', gold: 1.7, purple: 5 }),
+      { blue: 3, red: 0, green: 0, gold: 1 }
+    );
+
+    assert.equal(stats.computeAvgTurns(0, 0), 0, 'нет партий — 0 без деления на ноль');
+    assert.equal(stats.computeAvgTurns(10, 0), 0);
+    assert.equal(stats.computeAvgTurns(10, 4), 2.5);
+    assert.equal(stats.computeAvgTurns(13, 7), 1.9);
+    assert.equal(stats.computeAvgTurns(-5, 3), 0);
+
     assert.deepEqual(stats.emptyStats(), zeros());
+  });
+});
+
+// ---------------------------------------------------------------------------
+// N1. Расширенные метрики, миграция v1 → v2 и миграция пути файла статистики
+// ---------------------------------------------------------------------------
+
+describe('N1: server/stats.js — расширенные метрики', () => {
+  it('p1Wins/p2Wins, winsByColor, totalTurns и вычисляемое avgTurns', () => {
+    stats.init({ filePath: tmpFile('n1-extra.json'), disabled: true });
+
+    // p1 синий, 10 ходов
+    assert.deepEqual(
+      stats.recordGame({ vsAi: false, winnerId: 'p1', winnerColor: 'blue', turns: 10 }),
+      fullStats({
+        totalFinished: 1,
+        pvpFinished: 1,
+        p1Wins: 1,
+        winsByColor: colors(1),
+        totalTurns: 10,
+        avgTurns: 10,
+      })
+    );
+
+    // победа монстра (neutral): ни стороны, ни цвета, turns не передан
+    assert.deepEqual(
+      stats.recordGame({ vsAi: false, winnerId: 'neutral' }),
+      fullStats({
+        totalFinished: 2,
+        pvpFinished: 2,
+        p1Wins: 1,
+        winsByColor: colors(1),
+        totalTurns: 10,
+        avgTurns: 5,
+      })
+    );
+
+    // p1 красный, 20 ходов → среднее (10 + 20) / 3 = 10
+    assert.deepEqual(
+      stats.recordGame({ vsAi: true, winnerId: 'p1', humanId: 'p1', winnerColor: 'red', turns: 20 }),
+      fullStats({
+        totalFinished: 3,
+        pvpFinished: 2,
+        aiHumanWins: 1,
+        p1Wins: 2,
+        winsByColor: colors(1, 1),
+        totalTurns: 30,
+        avgTurns: 10,
+      })
+    );
+
+    // p2 зелёный, 15 ходов → среднее (30 + 15) / 4 = 11.3
+    assert.deepEqual(
+      stats.recordGame({ vsAi: true, winnerId: 'p2', humanId: 'p1', winnerColor: 'green', turns: 15 }),
+      fullStats({
+        totalFinished: 4,
+        pvpFinished: 2,
+        aiHumanWins: 1,
+        aiBotWins: 1,
+        p1Wins: 2,
+        p2Wins: 1,
+        winsByColor: colors(1, 1, 1),
+        totalTurns: 45,
+        avgTurns: 11.3,
+      })
+    );
+
+    // neutral с цветом и ходами: цвет не учитывается (монстр — не сторона), ходы — да
+    assert.deepEqual(
+      stats.recordGame({ vsAi: true, winnerId: 'neutral', humanId: 'p1', winnerColor: 'gold', turns: 5 }),
+      fullStats({
+        totalFinished: 5,
+        pvpFinished: 2,
+        aiHumanWins: 1,
+        aiBotWins: 2,
+        p1Wins: 2,
+        p2Wins: 1,
+        winsByColor: colors(1, 1, 1),
+        totalTurns: 50,
+        avgTurns: 10,
+      })
+    );
+
+    // мусорные winnerColor/turns не ломают счётчики
+    assert.deepEqual(
+      stats.recordGame({ vsAi: false, winnerId: 'p2', winnerColor: 'purple', turns: 'много' }),
+      fullStats({
+        totalFinished: 6,
+        pvpFinished: 3,
+        aiHumanWins: 1,
+        aiBotWins: 2,
+        p1Wins: 2,
+        p2Wins: 2,
+        winsByColor: colors(1, 1, 1),
+        totalTurns: 50,
+        avgTurns: 8.3,
+      })
+    );
+
+    // p2 золотой, 13 ходов → среднее (50 + 13) / 7 = 9
+    assert.deepEqual(
+      stats.recordGame({ vsAi: true, winnerId: 'p2', humanId: 'p1', winnerColor: 'gold', turns: 13 }),
+      fullStats({
+        totalFinished: 7,
+        pvpFinished: 3,
+        aiHumanWins: 1,
+        aiBotWins: 3,
+        p1Wins: 2,
+        p2Wins: 3,
+        winsByColor: colors(1, 1, 1, 1),
+        totalTurns: 63,
+        avgTurns: 9,
+      })
+    );
+
+    const s = stats.getStats();
+    assert.equal(s.p1Wins + s.p2Wins, 5, 'победа монстра не входит в победы сторон');
+    assert.equal(
+      s.winsByColor.blue + s.winsByColor.red + s.winsByColor.green + s.winsByColor.gold,
+      4,
+      'учтены только валидные цвета побед сторон (purple и цвет монстра — мимо)'
+    );
+  });
+});
+
+describe('N1: engine.js — счётчик ходов turnNumber', () => {
+  it('createInitialState → 1, каждый end_turn → +1, старый снапшот без поля → фолбэк', () => {
+    const state = engine.createInitialState('n1-turns');
+    assert.equal(state.turnNumber, 1);
+
+    // move_hero и прочие действия счётчик ходов не двигают
+    const moved = engine.applyAction(state, 'p1', { type: 'move_hero', to: { x: 2, y: 1 } });
+    assert.equal(moved.ok, true, `move_hero: ${moved.reason}`);
+    assert.equal(moved.state.turnNumber, 1);
+
+    const afterP1 = engine.applyAction(state, 'p1', { type: 'end_turn' });
+    assert.equal(afterP1.ok, true);
+    assert.equal(afterP1.state.turnNumber, 2);
+    assert.equal(afterP1.state.currentPlayerId, 'p2');
+    assert.equal(state.turnNumber, 1, 'вход не мутируется');
+
+    const afterP2 = engine.applyAction(afterP1.state, 'p2', { type: 'end_turn' });
+    assert.equal(afterP2.state.turnNumber, 3);
+
+    // старый снапшот без turnNumber: фолбэк — считаем с 1
+    const legacy = JSON.parse(JSON.stringify(state));
+    delete legacy.turnNumber;
+    const legacyNext = engine.applyAction(legacy, 'p1', { type: 'end_turn' });
+    assert.equal(legacyNext.ok, true);
+    assert.equal(legacyNext.state.turnNumber, 2);
+
+    // «Новая игра» начинается с первого хода
+    const fresh = engine.createInitialState('n1-turns-restart');
+    assert.equal(fresh.turnNumber, 1);
+    assert.equal(fresh.actionSeq, 0);
+  });
+});
+
+describe('N1: server/stats.js — миграция v1 → v2 без потери счётчиков', () => {
+  it('файл v1 читается: старые счётчики сохранены, новые поля — нули', () => {
+    const file = tmpFile('n1-v1.json');
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        version: 1,
+        savedAt: '2026-12-27T00:00:00.000Z',
+        totalFinished: 12,
+        pvpFinished: 5,
+        aiHumanWins: 4,
+        aiBotWins: 3,
+      }),
+      'utf8'
+    );
+
+    assert.deepEqual(
+      stats.init({ filePath: file }),
+      fullStats({ totalFinished: 12, pvpFinished: 5, aiHumanWins: 4, aiBotWins: 3 })
+    );
+
+    // следующая партия дописывает расширенные метрики и переводит файл в v2
+    const next = stats.recordGame({ vsAi: false, winnerId: 'p1', winnerColor: 'blue', turns: 8 });
+    assert.deepEqual(
+      next,
+      fullStats({
+        totalFinished: 13,
+        pvpFinished: 6,
+        aiHumanWins: 4,
+        aiBotWins: 3,
+        p1Wins: 1,
+        winsByColor: colors(1),
+        totalTurns: 8,
+        avgTurns: 0.6,
+      })
+    );
+    const onDisk = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(onDisk.version, 2);
+    assert.equal(onDisk.p1Wins, 1);
+    assert.deepEqual(onDisk.winsByColor, colors(1));
+    assert.equal(onDisk.totalTurns, 8);
+  });
+
+  it('плоский файл без version (ручная правка) тоже читается как v1', () => {
+    const file = tmpFile('n1-flat.json');
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ totalFinished: 5, pvpFinished: 4, aiHumanWins: 1, aiBotWins: 0 }),
+      'utf8'
+    );
+    assert.deepEqual(
+      stats.init({ filePath: file }),
+      fullStats({ totalFinished: 5, pvpFinished: 4, aiHumanWins: 1 })
+    );
+  });
+
+  it('v2 roundtrip: счётчики и winsByColor переживают перезапуск, avgTurns пересчитан', () => {
+    const file = tmpFile('n1-v2-roundtrip.json');
+    stats.init({ filePath: file });
+    stats.recordGame({ vsAi: false, winnerId: 'p1', winnerColor: 'blue', turns: 7 });
+    stats.recordGame({ vsAi: true, winnerId: 'p2', humanId: 'p1', winnerColor: 'gold', turns: 12 });
+
+    const reloaded = stats.init({ filePath: file });
+    assert.deepEqual(
+      reloaded,
+      fullStats({
+        totalFinished: 2,
+        pvpFinished: 1,
+        aiHumanWins: 0,
+        aiBotWins: 1,
+        p1Wins: 1,
+        p2Wins: 1,
+        winsByColor: colors(1, 0, 0, 1),
+        totalTurns: 19,
+        avgTurns: 9.5,
+      })
+    );
+    const onDisk = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(onDisk.version, 2);
+    assert.ok(!Number.isNaN(Date.parse(onDisk.savedAt)), 'savedAt — ISO-дата');
+    assert.deepEqual(Object.keys(onDisk).sort(), [
+      'aiBotWins',
+      'aiHumanWins',
+      'p1Wins',
+      'p2Wins',
+      'pvpFinished',
+      'savedAt',
+      'totalFinished',
+      'totalTurns',
+      'version',
+      'winsByColor',
+    ]);
+  });
+});
+
+describe('N1: server/stats.js — файл статистики вне репозитория и миграция пути', () => {
+  it('путь по умолчанию — os.homedir()/.crown-and-magic/stats.json (вне Git-репозитория)', () => {
+    const expected = path.join(os.homedir(), '.crown-and-magic', 'stats.json');
+    assert.equal(stats.DEFAULT_FILE_PATH, expected);
+    assert.ok(
+      !stats.DEFAULT_FILE_PATH.startsWith(PROJECT_ROOT + path.sep),
+      'файл статистики по умолчанию лежит вне папки проекта'
+    );
+    assert.equal(stats.LEGACY_FILE_PATH, path.join(PROJECT_ROOT, 'data', 'stats.json'));
+
+    stats.init({ disabled: true });
+    assert.equal(stats.getFilePath(), stats.DEFAULT_FILE_PATH);
+    assert.equal(stats.isDisabled(), true);
+  });
+
+  it('миграция: старого data/stats.json нет — нули, новый файл не создаётся', () => {
+    const target = tmpFile('n1-migrate-empty.json');
+    const legacy = tmpFile('n1-migrate-missing.json');
+    assert.equal(fs.existsSync(legacy), false);
+
+    assert.deepEqual(stats.init({ filePath: target, legacyPath: legacy }), zeros());
+    assert.equal(fs.existsSync(target), false, 'до первой партии новый файл не создаётся');
+  });
+
+  it('миграция: новый файл создан из старого v1, старый не тронут, повторный init не удваивает', () => {
+    const target = tmpFile('n1-migrate-target.json');
+    const legacy = tmpFile('n1-migrate-legacy.json');
+    const legacyRaw = JSON.stringify({
+      version: 1,
+      savedAt: '2026-12-29T02:23:50.653Z',
+      totalFinished: 1,
+      pvpFinished: 0,
+      aiHumanWins: 0,
+      aiBotWins: 1,
+    });
+    fs.writeFileSync(legacy, legacyRaw, 'utf8');
+
+    const migrated = stats.init({ filePath: target, legacyPath: legacy });
+    assert.deepEqual(migrated, fullStats({ totalFinished: 1, aiBotWins: 1 }));
+    assert.equal(fs.existsSync(target), true, 'новый файл создан миграцией');
+    assert.equal(fs.existsSync(target + '.tmp'), false, 'временный .tmp после rename удалён');
+    assert.equal(fs.readFileSync(legacy, 'utf8'), legacyRaw, 'старый файл не изменён и не удалён');
+    const onDisk = JSON.parse(fs.readFileSync(target, 'utf8'));
+    assert.equal(onDisk.version, 2);
+    assert.equal(onDisk.totalFinished, 1);
+
+    // повторный init читает уже новый файл — счётчики те же (миграция не удваивает)
+    assert.deepEqual(
+      stats.init({ filePath: target, legacyPath: legacy }),
+      fullStats({ totalFinished: 1, aiBotWins: 1 })
+    );
+  });
+
+  it('миграция: существующий новый файл приоритетнее старого', () => {
+    const target = tmpFile('n1-migrate-priority.json');
+    const legacy = tmpFile('n1-migrate-old.json');
+    stats.init({ filePath: target });
+    stats.recordGame({ vsAi: false, winnerId: 'p1', winnerColor: 'blue', turns: 4 });
+    fs.writeFileSync(
+      legacy,
+      JSON.stringify({ version: 1, totalFinished: 99, pvpFinished: 99, aiHumanWins: 0, aiBotWins: 0 }),
+      'utf8'
+    );
+
+    assert.deepEqual(
+      stats.init({ filePath: target, legacyPath: legacy }),
+      fullStats({
+        totalFinished: 1,
+        pvpFinished: 1,
+        p1Wins: 1,
+        winsByColor: colors(1),
+        totalTurns: 4,
+        avgTurns: 4,
+      }),
+      'данные нового файла не перетираются старым'
+    );
+  });
+
+  it('legacyPath по умолчанию не применяется к произвольному filePath (реальные data/ не читаются)', () => {
+    const target = tmpFile('n1-no-legacy.json');
+    // filePath не совпадает с DEFAULT_FILE_PATH → legacyPath по умолчанию null
+    assert.deepEqual(stats.init({ filePath: target }), zeros());
+    assert.equal(fs.existsSync(target), false);
+  });
+
+  it('disabled: миграции нет, новый файл не создаётся', () => {
+    const target = tmpFile('n1-migrate-disabled.json');
+    const legacy = tmpFile('n1-migrate-disabled-legacy.json');
+    fs.writeFileSync(
+      legacy,
+      JSON.stringify({ version: 1, totalFinished: 3, pvpFinished: 3, aiHumanWins: 0, aiBotWins: 0 }),
+      'utf8'
+    );
+
+    assert.deepEqual(stats.init({ filePath: target, legacyPath: legacy, disabled: true }), zeros());
+    assert.equal(fs.existsSync(target), false, 'disabled: файл не создаётся даже при наличии legacy');
   });
 });
 
@@ -178,7 +591,7 @@ describe('K1: server/stats.js — подсчёт счётчиков', () => {
 // ---------------------------------------------------------------------------
 
 describe('K1: server/stats.js — сохранение и загрузка stats.json', () => {
-  it('recordGame сразу пишет файл атомарно (tmp + rename) в формате version 1', () => {
+  it('recordGame сразу пишет файл атомарно (tmp + rename) в формате version 2', () => {
     const file = tmpFile('save-format.json');
     stats.init({ filePath: file });
 
@@ -190,14 +603,19 @@ describe('K1: server/stats.js — сохранение и загрузка stats
     assert.equal(fs.existsSync(file + '.tmp'), false, 'временный .tmp после rename удалён');
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
     assert.equal(data.version, stats.STATS_VERSION);
+    assert.equal(data.version, 2);
     assert.ok(!Number.isNaN(Date.parse(data.savedAt)), 'savedAt — ISO-дата');
     assert.deepEqual(Object.keys(data).sort(), [
       'aiBotWins',
       'aiHumanWins',
+      'p1Wins',
+      'p2Wins',
       'pvpFinished',
       'savedAt',
       'totalFinished',
+      'totalTurns',
       'version',
+      'winsByColor',
     ]);
     assert.deepEqual(
       {
@@ -205,8 +623,21 @@ describe('K1: server/stats.js — сохранение и загрузка stats
         pvpFinished: data.pvpFinished,
         aiHumanWins: data.aiHumanWins,
         aiBotWins: data.aiBotWins,
+        p1Wins: data.p1Wins,
+        p2Wins: data.p2Wins,
+        winsByColor: data.winsByColor,
+        totalTurns: data.totalTurns,
       },
-      { totalFinished: 3, pvpFinished: 1, aiHumanWins: 1, aiBotWins: 1 }
+      {
+        totalFinished: 3,
+        pvpFinished: 1,
+        aiHumanWins: 1,
+        aiBotWins: 1,
+        p1Wins: 1,
+        p2Wins: 2,
+        winsByColor: colors(),
+        totalTurns: 0,
+      }
     );
   });
 
@@ -218,31 +649,51 @@ describe('K1: server/stats.js — сохранение и загрузка stats
     stats.recordGame({ vsAi: true, winnerId: 'p2', humanId: 'p1' });
     stats.recordGame({ vsAi: true, winnerId: 'neutral', humanId: 'p1' });
 
-    assert.deepEqual(stats.init({ filePath: file }), {
-      totalFinished: 4,
-      pvpFinished: 1,
-      aiHumanWins: 1,
-      aiBotWins: 2,
-    });
-    assert.deepEqual(stats.getStats(), {
-      totalFinished: 4,
-      pvpFinished: 1,
-      aiHumanWins: 1,
-      aiBotWins: 2,
-    });
+    assert.deepEqual(
+      stats.init({ filePath: file }),
+      fullStats({
+        totalFinished: 4,
+        pvpFinished: 1,
+        aiHumanWins: 1,
+        aiBotWins: 2,
+        p1Wins: 1,
+        p2Wins: 2,
+      })
+    );
+    assert.deepEqual(
+      stats.getStats(),
+      fullStats({
+        totalFinished: 4,
+        pvpFinished: 1,
+        aiHumanWins: 1,
+        aiBotWins: 2,
+        p1Wins: 1,
+        p2Wins: 2,
+      })
+    );
 
-    assert.deepEqual(stats.recordGame({ vsAi: true, winnerId: 'p1', humanId: 'p1' }), {
-      totalFinished: 5,
-      pvpFinished: 1,
-      aiHumanWins: 2,
-      aiBotWins: 2,
-    });
-    assert.deepEqual(stats.init({ filePath: file }), {
-      totalFinished: 5,
-      pvpFinished: 1,
-      aiHumanWins: 2,
-      aiBotWins: 2,
-    });
+    assert.deepEqual(
+      stats.recordGame({ vsAi: true, winnerId: 'p1', humanId: 'p1' }),
+      fullStats({
+        totalFinished: 5,
+        pvpFinished: 1,
+        aiHumanWins: 2,
+        aiBotWins: 2,
+        p1Wins: 2,
+        p2Wins: 2,
+      })
+    );
+    assert.deepEqual(
+      stats.init({ filePath: file }),
+      fullStats({
+        totalFinished: 5,
+        pvpFinished: 1,
+        aiHumanWins: 2,
+        aiBotWins: 2,
+        p1Wins: 2,
+        p2Wins: 2,
+      })
+    );
   });
 
   it('disabled (SNAPSHOT_DISABLED=1): считает в памяти, но файл не пишет и не читает', () => {
@@ -251,29 +702,20 @@ describe('K1: server/stats.js — сохранение и загрузка stats
 
     assert.deepEqual(stats.init({ filePath: file, disabled: true }), zeros());
     assert.equal(stats.isDisabled(), true);
-    assert.deepEqual(stats.recordGame({ vsAi: true, winnerId: 'p1', humanId: 'p1' }), {
-      totalFinished: 1,
-      pvpFinished: 0,
-      aiHumanWins: 1,
-      aiBotWins: 0,
-    });
+    assert.deepEqual(
+      stats.recordGame({ vsAi: true, winnerId: 'p1', humanId: 'p1' }),
+      fullStats({ totalFinished: 1, aiHumanWins: 1, p1Wins: 1 })
+    );
     assert.equal(fs.existsSync(file), false, 'disabled: файл не создаётся');
     assert.equal(fs.existsSync(file + '.tmp'), false);
 
     // даже если файл уже есть, disabled его не читает
     fs.writeFileSync(
       file,
-      JSON.stringify({ version: 1, totalFinished: 50, pvpFinished: 50, aiHumanWins: 0, aiBotWins: 0 }),
+      JSON.stringify({ version: 2, totalFinished: 50, pvpFinished: 50, aiHumanWins: 0, aiBotWins: 0 }),
       'utf8'
     );
     assert.deepEqual(stats.init({ filePath: file, disabled: true }), zeros(), 'disabled: файл не читается');
-  });
-
-  it('путь по умолчанию — data/stats.json; init без filePath возвращает его', () => {
-    assert.equal(stats.DEFAULT_FILE_PATH, path.join(PROJECT_ROOT, 'data', 'stats.json'));
-    stats.init({ disabled: true });
-    assert.equal(stats.getFilePath(), stats.DEFAULT_FILE_PATH);
-    assert.equal(stats.isDisabled(), true);
   });
 });
 
@@ -283,18 +725,14 @@ describe('K1: server/stats.js — безопасный фолбэк на нул�
     fs.writeFileSync(file, '{не json', 'utf8');
     assert.deepEqual(stats.init({ filePath: file }), zeros());
 
-    assert.deepEqual(stats.recordGame({ vsAi: false, winnerId: 'p1' }), {
-      totalFinished: 1,
-      pvpFinished: 1,
-      aiHumanWins: 0,
-      aiBotWins: 0,
-    });
-    assert.deepEqual(stats.init({ filePath: file }), {
-      totalFinished: 1,
-      pvpFinished: 1,
-      aiHumanWins: 0,
-      aiBotWins: 0,
-    });
+    assert.deepEqual(
+      stats.recordGame({ vsAi: false, winnerId: 'p1' }),
+      fullStats({ totalFinished: 1, pvpFinished: 1, p1Wins: 1 })
+    );
+    assert.deepEqual(
+      stats.init({ filePath: file }),
+      fullStats({ totalFinished: 1, pvpFinished: 1, p1Wins: 1 })
+    );
   });
 
   it('неподдерживаемая форма/версия → нули; кривые значения нормализуются', () => {
@@ -304,7 +742,7 @@ describe('K1: server/stats.js — безопасный фолбэк на нул�
       '[]',
       '"stats"',
       '42',
-      JSON.stringify({ version: 2, totalFinished: 9, pvpFinished: 9, aiHumanWins: 9, aiBotWins: 9 }),
+      JSON.stringify({ version: 99, totalFinished: 9, pvpFinished: 9, aiHumanWins: 9, aiBotWins: 9 }),
     ]) {
       fs.writeFileSync(file, raw, 'utf8');
       assert.deepEqual(stats.init({ filePath: file }), zeros(), `ожидались нули для ${raw}`);
@@ -315,12 +753,10 @@ describe('K1: server/stats.js — безопасный фолбэк на нул�
       JSON.stringify({ version: 1, totalFinished: '7', pvpFinished: -3, aiHumanWins: 2.9, aiBotWins: null }),
       'utf8'
     );
-    assert.deepEqual(stats.init({ filePath: file }), {
-      totalFinished: 0,
-      pvpFinished: 0,
-      aiHumanWins: 2,
-      aiBotWins: 0,
-    });
+    assert.deepEqual(
+      stats.init({ filePath: file }),
+      fullStats({ totalFinished: 0, pvpFinished: 0, aiHumanWins: 2, aiBotWins: 0 })
+    );
 
     // плоский объект без version (ручная правка) тоже читается
     fs.writeFileSync(
@@ -328,12 +764,36 @@ describe('K1: server/stats.js — безопасный фолбэк на нул�
       JSON.stringify({ totalFinished: 5, pvpFinished: 4, aiHumanWins: 1, aiBotWins: 0 }),
       'utf8'
     );
-    assert.deepEqual(stats.init({ filePath: file }), {
-      totalFinished: 5,
-      pvpFinished: 4,
-      aiHumanWins: 1,
-      aiBotWins: 0,
-    });
+    assert.deepEqual(
+      stats.init({ filePath: file }),
+      fullStats({ totalFinished: 5, pvpFinished: 4, aiHumanWins: 1, aiBotWins: 0 })
+    );
+
+    // v2 с кривыми расширенными полями нормализуется
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        version: 2,
+        totalFinished: 3,
+        pvpFinished: 3,
+        aiHumanWins: 0,
+        aiBotWins: 0,
+        p1Wins: 'два',
+        p2Wins: 2.7,
+        winsByColor: { blue: 'x', red: -1, green: 2.9, gold: null, purple: 8 },
+        totalTurns: -4,
+      }),
+      'utf8'
+    );
+    assert.deepEqual(
+      stats.init({ filePath: file }),
+      fullStats({
+        totalFinished: 3,
+        pvpFinished: 3,
+        p2Wins: 2,
+        winsByColor: colors(0, 0, 2, 0),
+      })
+    );
   });
 
   it('ошибка чтения/записи не роняет сервер: счётчики остаются в памяти, .tmp убирается', () => {
@@ -343,19 +803,15 @@ describe('K1: server/stats.js — безопасный фолбэк на нул�
     // путь указывает на каталог: чтение падает → нули
     assert.deepEqual(stats.init({ filePath: dirAsFile }), zeros());
     // запись тоже падает (rename на каталог), но счётчик в памяти растёт
-    assert.deepEqual(stats.recordGame({ vsAi: false, winnerId: 'p1' }), {
-      totalFinished: 1,
-      pvpFinished: 1,
-      aiHumanWins: 0,
-      aiBotWins: 0,
-    });
+    assert.deepEqual(
+      stats.recordGame({ vsAi: false, winnerId: 'p1' }),
+      fullStats({ totalFinished: 1, pvpFinished: 1, p1Wins: 1 })
+    );
     assert.equal(fs.existsSync(dirAsFile + '.tmp'), false, 'недописанный .tmp удалён');
-    assert.deepEqual(stats.getStats(), {
-      totalFinished: 1,
-      pvpFinished: 1,
-      aiHumanWins: 0,
-      aiBotWins: 0,
-    });
+    assert.deepEqual(
+      stats.getStats(),
+      fullStats({ totalFinished: 1, pvpFinished: 1, p1Wins: 1 })
+    );
   });
 });
 
@@ -372,14 +828,19 @@ describe('K1: статика — сервер и плашка лобби', () =>
     assert.match(src, /res\.status\(200\)\.json\(statsPayload\(\)\);/);
     assert.match(
       src,
-      /function statsPayload\(\) \{\s*return \{ \.\.\.stats\.getStats\(\), activeRooms: rooms\.listRooms\(\)\.length \};\s*\}/
+      /function statsPayload\(\) \{\s*return \{\s*\.\.\.stats\.getStats\(\),\s*activeRooms: rooms\.listRooms\(\)\.length,\s*liveRooms: rooms\.listLiveRooms\(\),\s*\};\s*\}/
     );
     assert.match(src, /function recordGameOver\(room\) \{/);
     assert.match(src, /if \(room\.statsRecorded\) return false;/);
     assert.match(src, /room\.statsRecorded = true;/);
     assert.match(
       src,
-      /stats\.recordGame\(\{\s*vsAi,\s*winnerId: room\.state\.winnerId,\s*humanId: human \? human\.id : undefined,\s*\}\);/
+      /stats\.recordGame\(\{\s*vsAi,\s*winnerId: room\.state\.winnerId,\s*humanId: human \? human\.id : undefined,\s*winnerColor: winner \? winner\.color : undefined,\s*turns: Number\.isInteger\(room\.state\.turnNumber\) \? room\.state\.turnNumber : 0,\s*\}\);/
+    );
+    assert.match(
+      src,
+      /const winner = room\.state\.players\.find\(\(p\) => p\.id === room\.state\.winnerId\) \|\| null;/,
+      'N1: цвет победителя берётся из state.players'
     );
     assert.match(src, /io\.emit\('stats_update', statsPayload\(\)\);/);
     assert.equal(
@@ -431,6 +892,19 @@ describe('K1: статика — сервер и плашка лобби', () =>
       lobby.indexOf('id="lobby-stats"') > lobby.indexOf('id="lobby-hint"'),
       'плашка ниже подсказки лобби'
     );
+    // N1: расширенная сводка — отдельный элемент сразу после #lobby-stats
+    assert.match(
+      html,
+      /id="lobby-stats-extra" class="lobby-stats-extra" aria-live="polite"><\/div>/
+    );
+    assert.ok(
+      lobby.includes('id="lobby-stats-extra"'),
+      '#lobby-stats-extra внутри #lobby'
+    );
+    assert.ok(
+      lobby.indexOf('id="lobby-stats-extra"') > lobby.indexOf('id="lobby-stats"'),
+      'расширенная сводка ниже базовой плашки'
+    );
   });
 
   it('style.css: .lobby-stats оформлена как компактная плашка', () => {
@@ -440,6 +914,13 @@ describe('K1: статика — сервер и плашка лобби', () =>
     assert.match(block.slice(0, block.indexOf('}')), /padding:\s*6px 12px;/);
     assert.match(block.slice(0, block.indexOf('}')), /border-radius:\s*999px;/);
     assert.match(block.slice(0, block.indexOf('}')), /font-size:\s*12px;/);
+
+    // N1: расширенная сводка — своя пилюля, пустая скрыта
+    assert.match(css, /\/\* Ступень N1:[\s\S]*?\.lobby-stats-extra \{[^}]*\}/);
+    const extraBlock = css.slice(css.indexOf('.lobby-stats-extra {'));
+    assert.match(extraBlock.slice(0, extraBlock.indexOf('}')), /padding:\s*6px 12px;/);
+    assert.match(extraBlock.slice(0, extraBlock.indexOf('}')), /border-radius:\s*999px;/);
+    assert.match(css, /\.lobby-stats-extra:empty \{\s*display: none;\s*\}/);
   });
 
   it('client.js: stats_update обновляет #lobby-stats; Math.random не добавлен', () => {
@@ -463,6 +944,37 @@ describe('K1: статика — сервер и плашка лобби', () =>
       (client.match(/Math\.random/g) || []).length,
       1,
       'Math.random — только в loadOrCreateSessionId'
+    );
+
+    // N1: расширенная сводка (лидер по цветам + средняя длина партии) в отдельном элементе
+    assert.match(
+      client,
+      /const lobbyStatsExtraEl = document\.getElementById\('lobby-stats-extra'\);/
+    );
+    assert.match(client, /const STATS_COLOR_ORDER = \['blue', 'red', 'green', 'gold'\];/);
+    assert.match(client, /function statsLeaderColor\(snapshot\) \{/);
+    assert.match(client, /function statsAvgTurns\(snapshot\) \{/);
+    assert.match(client, /function formatLobbyStatsExtra\(snapshot\) \{/);
+    assert.match(client, /return t\('lobby\.statsExtra', \{/);
+    assert.match(
+      client,
+      /if \(lobbyStatsExtraEl\) lobbyStatsExtraEl\.textContent = formatLobbyStatsExtra\(lobbyStats\);/
+    );
+  });
+
+  it('N1: i18n — ключи lobby.statsExtra/lobby.noData есть в обоих словарях', () => {
+    const i18n = readPublic('i18n.js');
+    assert.equal(
+      (i18n.match(/'lobby\.statsExtra':/g) || []).length,
+      2,
+      'lobby.statsExtra — в ru и en'
+    );
+    assert.equal((i18n.match(/'lobby\.noData':/g) || []).length, 2, 'lobby.noData — в ru и en');
+    assert.match(i18n, /'lobby\.statsExtra': '[^']*\{leader\}[^']*\{avgTurns\}[^']*'/);
+    const enPart = i18n.slice(i18n.indexOf("'lobby.statsExtra': '", i18n.indexOf('lobby.statsExtra') + 1));
+    assert.ok(
+      !/[а-яА-Я]/.test(enPart.slice(0, enPart.indexOf('\n'))),
+      'английская строка lobby.statsExtra без кириллицы'
     );
   });
 });
@@ -719,20 +1231,8 @@ async function joinTwoPlayers(port, roomId) {
   const a = await connect(port);
   const b = await connect(port);
 
-  assert.deepEqual(await a.next('stats_update'), {
-    totalFinished: 0,
-    pvpFinished: 0,
-    aiHumanWins: 0,
-    aiBotWins: 0,
-    activeRooms: 0,
-  });
-  assert.deepEqual(await b.next('stats_update'), {
-    totalFinished: 0,
-    pvpFinished: 0,
-    aiHumanWins: 0,
-    aiBotWins: 0,
-    activeRooms: 0,
-  });
+  assert.deepEqual(await a.next('stats_update'), payloadStats(0));
+  assert.deepEqual(await b.next('stats_update'), payloadStats(0));
 
   const joinedA = await a.join(roomId, sessionA);
   assert.deepEqual(joinedA, {
@@ -836,25 +1336,13 @@ describe(
       assert.equal(res.status, 200);
       assert.match(res.headers.get('content-type') || '', /application\/json/);
       assert.equal(res.headers.get('cache-control'), 'no-store');
-      assert.deepEqual(res.body, {
-        totalFinished: 0,
-        pvpFinished: 0,
-        aiHumanWins: 0,
-        aiBotWins: 0,
-        activeRooms: 0,
-      });
+      assert.deepEqual(res.body, payloadStats(0));
     });
 
     it('stats_update при подключении сокета; activeRooms растёт с комнатой в памяти', async () => {
       lobby = await connect(port);
       const first = await lobby.next('stats_update');
-      assert.deepEqual(first, {
-        totalFinished: 0,
-        pvpFinished: 0,
-        aiHumanWins: 0,
-        aiBotWins: 0,
-        activeRooms: 0,
-      });
+      assert.deepEqual(first, payloadStats(0));
 
       // комната в ожидании второго игрока — activeRooms в /api/stats становится 1
       const joined = await lobby.join('k1-wait', 'sess-k1-wait-a');
@@ -862,13 +1350,7 @@ describe(
       assert.equal(joined.payload.waiting, true);
 
       const res = await getJson(`http://127.0.0.1:${port}/api/stats`);
-      assert.deepEqual(res.body, {
-        totalFinished: 0,
-        pvpFinished: 0,
-        aiHumanWins: 0,
-        aiBotWins: 0,
-        activeRooms: 1,
-      });
+      assert.deepEqual(res.body, payloadStats(1));
       assert.equal(fs.existsSync(statsFile), false, 'SNAPSHOT_DISABLED=1: stats.json не создаётся');
     });
   }
@@ -888,6 +1370,15 @@ describe(
     const roomsFile = tmpFile('integration-rooms.json');
     const roomsFileAfterRestart = tmpFile('integration-rooms-restarted.json');
     const openClients = [];
+    // N1: ожидаемые счётчики после PvP-партии (победитель p1 — синий, 4 end_turn → 5 ходов).
+    const afterGame = {
+      totalFinished: 1,
+      pvpFinished: 1,
+      p1Wins: 1,
+      winsByColor: colors(1),
+      totalTurns: 5,
+      avgTurns: 5,
+    };
 
     before(async () => {
       server = await startServer({
@@ -916,13 +1407,7 @@ describe(
       // сторонний сокет «в лобби»: получает stats_update при подключении и после чужой партии
       const observer = await connect(port);
       openClients.push(observer);
-      assert.deepEqual(await observer.next('stats_update'), {
-        totalFinished: 0,
-        pvpFinished: 0,
-        aiHumanWins: 0,
-        aiBotWins: 0,
-        activeRooms: 0,
-      });
+      assert.deepEqual(await observer.next('stats_update'), payloadStats(0));
 
       const roomId = 'k1-pvp';
       const { a, b } = await joinTwoPlayers(port, roomId);
@@ -981,13 +1466,8 @@ describe(
       assert.deepEqual(Object.keys(finish.payload).sort(), ['finalBattle', 'state', 'winnerId']);
 
       // stats_update после завершения партии: totalFinished +1, pvpFinished +1, activeRooms = 1
-      const expected = {
-        totalFinished: 1,
-        pvpFinished: 1,
-        aiHumanWins: 0,
-        aiBotWins: 0,
-        activeRooms: 1,
-      };
+      // N1: победитель p1 (синий, цвет по умолчанию), 4 end_turn → turnNumber = 5
+      const expected = payloadStats(1, afterGame);
       assert.deepEqual(await observer.next('stats_update'), expected);
       assert.deepEqual(await a.next('stats_update'), expected);
       assert.deepEqual(await b.next('stats_update'), expected);
@@ -997,10 +1477,10 @@ describe(
       assert.equal(api.status, 200);
       assert.deepEqual(api.body, expected);
 
-      // stats.json записан на диск в формате version 1
+      // stats.json записан на диск в формате version 2 (N1: расширенные поля)
       assert.equal(fs.existsSync(statsFile), true, 'stats.json создан после первой завершённой партии');
       const onDisk = JSON.parse(fs.readFileSync(statsFile, 'utf8'));
-      assert.equal(onDisk.version, 1);
+      assert.equal(onDisk.version, 2);
       assert.ok(!Number.isNaN(Date.parse(onDisk.savedAt)));
       assert.deepEqual(
         {
@@ -1008,8 +1488,21 @@ describe(
           pvpFinished: onDisk.pvpFinished,
           aiHumanWins: onDisk.aiHumanWins,
           aiBotWins: onDisk.aiBotWins,
+          p1Wins: onDisk.p1Wins,
+          p2Wins: onDisk.p2Wins,
+          winsByColor: onDisk.winsByColor,
+          totalTurns: onDisk.totalTurns,
         },
-        { totalFinished: 1, pvpFinished: 1, aiHumanWins: 0, aiBotWins: 0 }
+        {
+          totalFinished: 1,
+          pvpFinished: 1,
+          aiHumanWins: 0,
+          aiBotWins: 0,
+          p1Wins: 1,
+          p2Wins: 0,
+          winsByColor: colors(1),
+          totalTurns: 5,
+        }
       );
 
       // завершённая партия не принимает действий → повторного учёта и stats_update нет
@@ -1039,23 +1532,11 @@ describe(
 
       const api = await getJson(`http://127.0.0.1:${port2}/api/stats`);
       assert.equal(api.status, 200);
-      assert.deepEqual(api.body, {
-        totalFinished: 1,
-        pvpFinished: 1,
-        aiHumanWins: 0,
-        aiBotWins: 0,
-        activeRooms: 0,
-      });
+      assert.deepEqual(api.body, payloadStats(0, afterGame));
 
       const lobby = await connect(port2);
       openClients.push(lobby);
-      assert.deepEqual(await lobby.next('stats_update'), {
-        totalFinished: 1,
-        pvpFinished: 1,
-        aiHumanWins: 0,
-        aiBotWins: 0,
-        activeRooms: 0,
-      });
+      assert.deepEqual(await lobby.next('stats_update'), payloadStats(0, afterGame));
     });
   }
 );

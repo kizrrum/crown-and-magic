@@ -38,6 +38,8 @@ const SERVER_REASONS = [
   'room_full',
   'already_in_room',
   'no_room',
+  // N2: зритель не может действовать (action/battle_action/choose_color/restart_game)
+  'spectator_readonly',
   // engine.js (карта)
   'not_your_turn',
   'out_of_bounds',

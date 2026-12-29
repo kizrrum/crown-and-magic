@@ -103,6 +103,10 @@ import {
 const params = new URLSearchParams(window.location.search);
 // Ступень G4: без ?room=... показываем стартовое лобби; с ?room=... — автоподключение как раньше.
 let roomId = normalizeRoomCode(params.get('room')) || '';
+// Ступень N2: режим наблюдателя — вход по ссылке ?room=...&spectate=1 или кнопкой «Смотреть» в лобби.
+// spectateMode — что отправить в join_room, isSpectator — что уже подтвердил сервер.
+let spectateMode = params.get('spectate') === '1';
+let isSpectator = false;
 
 const TILE_SIZE = MAP_TILE_SIZE; // H3: тайл карты 32 px; окно 16×12 (512×384), мир 24×18 (768×576)
 const MAP_MOVE_RANGE = 5;    // шаг G1.3: потолок одного перехода, синхронно с MOVE_RANGE в server/engine.js
@@ -243,6 +247,13 @@ const lobbyPaletteEl = document.getElementById('lobby-palette');
 const lobbyHintEl = document.getElementById('lobby-hint');
 // Ступень K1: плашка статистики партий внизу лобби
 const lobbyStatsEl = document.getElementById('lobby-stats');
+// Ступень N1: расширенная сводка статистики (лидер по цветам, средняя длина партии)
+const lobbyStatsExtraEl = document.getElementById('lobby-stats-extra');
+// Ступень N2: список идущих партий в лобби и плашка режима наблюдателя
+const lobbyRoomsWrapEl = document.getElementById('lobby-rooms-wrap');
+const lobbyRoomsEl = document.getElementById('lobby-rooms');
+const spectatorBarEl = document.getElementById('spectator-bar');
+const spectatorLeaveBtn = document.getElementById('spectator-leave');
 const gameOverTextEl = document.getElementById('game-over-text');
 const restartBtn = document.getElementById('restart-btn');
 
@@ -721,7 +732,9 @@ function finishAnimation(anim, actionId) {
   isAnimating = false;
 
   renderAll();
-  socket.emit('animation_complete', { roomId, actionId });
+  // Ступень N2: зритель не подтверждает анимации — сервер его и не ждёт
+  // (в animationLock.waitingFor только живые игроки), поэтому ack ему не нужен.
+  if (!isSpectator) socket.emit('animation_complete', { roomId, actionId });
 
   // Ступень C: отложенные (decor) эффекты запускаются после ack — они не влияют
   // на animationLock и не блокируют управление.
@@ -2020,6 +2033,8 @@ function paintStatBar(fillEl, trackEl, textEl, bar, maxHint, fixedClass = null) 
 }
 
 function renderStatus() {
+  // Ступень N2: плашка «Режим наблюдателя» с кнопкой «Выйти в лобби» — только зрителю.
+  if (spectatorBarEl) spectatorBarEl.hidden = !isSpectator;
   youEl.textContent = myPlayerId || '—';
   updateTurnBadge();
 
@@ -2446,8 +2461,18 @@ function fogCellName(cell) {
 //   reset: новая партия (game_start) — память очищается, explored с нуля;
 //   load:  реконнект/F5 (state_sync) — память читается из sessionStorage и дополняется;
 //   иначе: обычное обновление state_update — память дополняется текущей видимостью.
+// Ступень N2: наблюдателю туман не нужен вовсе — все клетки видны (revealAll),
+// а память разведки в sessionStorage он не читает и не пишет (свой ключ ему не положен).
 function updateFog({ load = false, reset = false } = {}) {
-  if (!state || !myPlayerId || !state.map) {
+  if (!state || !state.map) {
+    fogView = null;
+    return;
+  }
+  if (isSpectator) {
+    fogView = fogViewFor(state, myPlayerId, null, { revealAll: true });
+    return;
+  }
+  if (!myPlayerId) {
     fogView = null;
     return;
   }
@@ -2717,7 +2742,7 @@ function canvasPoint(canvas, event) {
 
 // Текущий юнит боя, если сейчас ход моего игрока (UI-хинт, не спамим отказы).
 function myBattleUnit() {
-  if (isAnimating || gameOver || !state || state.phase !== 'battle' || !state.battle) return null;
+  if (isAnimating || gameOver || isSpectator || !state || state.phase !== 'battle' || !state.battle) return null;
   const currentUnit = state.battle.units.find((u) => u.id === state.battle.currentUnitId);
   if (!currentUnit || currentUnit.owner !== myPlayerId) return null;
   return currentUnit;
@@ -2727,7 +2752,7 @@ function myBattleUnit() {
 // По gold кнопки не дизейблим: решение о цене и отказах принимает сервер.
 // H2: пока приз открытого сундука не выбран, прочие действия карты недоступны.
 function canActInAdventure() {
-  if (isAnimating || gameOver || !state || state.phase !== 'adventure') return false;
+  if (isAnimating || gameOver || isSpectator || !state || state.phase !== 'adventure') return false;
   if (state.pendingReward) return false;
   return state.currentPlayerId === myPlayerId;
 }
@@ -2735,7 +2760,7 @@ function canActInAdventure() {
 // H2: выбор награды сундука доступен своему игроку в его ход в фазе adventure
 // и только пока state.pendingReward не выбран (правила проверяет сервер).
 function canChooseReward() {
-  if (isAnimating || gameOver || !state || state.phase !== 'adventure') return false;
+  if (isAnimating || gameOver || isSpectator || !state || state.phase !== 'adventure') return false;
   if (state.currentPlayerId !== myPlayerId) return false;
   const reward = state.pendingReward;
   return Boolean(reward && reward.playerId === myPlayerId);
@@ -3049,9 +3074,153 @@ function formatLobbyStats(snapshot) {
   });
 }
 
+// Ступень N1: расширенная сводка статистики (лидер по цветам и средняя длина партии).
+// Порядок палитры совпадает с COLOR_KEYS в server/stats.js (при равенстве побед — первый).
+const STATS_COLOR_ORDER = ['blue', 'red', 'green', 'gold'];
+
+// Лидер по цветам знамён: максимум побед; нет побед — пустая строка (в сводке будет «—»).
+function statsLeaderColor(snapshot) {
+  const s = snapshot && typeof snapshot === 'object' ? snapshot : {};
+  const wins = s.winsByColor && typeof s.winsByColor === 'object' ? s.winsByColor : {};
+  let best = '';
+  let bestCount = 0;
+  for (const color of STATS_COLOR_ORDER) {
+    const count = statsCount(wins[color]);
+    if (count > bestCount) {
+      best = color;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
+// Средняя длина партии: берём avgTurns сервера, а для старых payload'ов без поля
+// пересчитываем по totalTurns / totalFinished (при totalFinished = 0 — 0).
+function statsAvgTurns(snapshot) {
+  const s = snapshot && typeof snapshot === 'object' ? snapshot : {};
+  if (Number.isFinite(s.avgTurns) && s.avgTurns >= 0) return s.avgTurns;
+  const finished = statsCount(s.totalFinished);
+  if (finished <= 0) return 0;
+  return Math.round((statsCount(s.totalTurns) / finished) * 10) / 10;
+}
+
+// Текст расширенной сводки (RU/EN через ключ lobby.statsExtra): лидер по цветам + средняя длина.
+function formatLobbyStatsExtra(snapshot) {
+  const s = snapshot && typeof snapshot === 'object' ? snapshot : {};
+  const leader = statsLeaderColor(s);
+  const finished = statsCount(s.totalFinished);
+  const avg = statsAvgTurns(s);
+  return t('lobby.statsExtra', {
+    leader: leader ? t(`color.${leader}`) : t('lobby.noData'),
+    avgTurns: finished > 0 ? avg.toFixed(1) : t('lobby.noData'),
+  });
+}
+
 function renderLobbyStats() {
   if (!lobbyStatsEl) return;
   lobbyStatsEl.textContent = formatLobbyStats(lobbyStats);
+  if (lobbyStatsExtraEl) lobbyStatsExtraEl.textContent = formatLobbyStatsExtra(lobbyStats);
+  // Ступень N2: список идущих партий живёт в том же stats_update (обработчик не менялся).
+  renderLobbyRooms();
+}
+
+// ---------------------------------------------------------------------------
+// Ступень N2: список идущих партий в лобби и лёгкий опрос /api/stats
+// ---------------------------------------------------------------------------
+
+// Опрос идёт только пока открыто лобби, игрок не в комнате и вкладка видима.
+const LOBBY_ROOMS_POLL_MS = 5000;
+let lobbyPollTimer = null;
+let lobbyPollBusy = false;
+
+// Одна строка списка: код комнаты, режим, цвета знамён, ход и кнопка «Смотреть».
+function lobbyRoomRow(entry) {
+  const row = document.createElement('div');
+  row.className = 'lobby-room';
+  const info = entry && typeof entry === 'object' ? entry : {};
+  const code = typeof info.roomId === 'string' ? info.roomId : '';
+  const colors = info.colors && typeof info.colors === 'object' ? info.colors : {};
+
+  const codeEl = document.createElement('span');
+  codeEl.className = 'lobby-room-code';
+  codeEl.textContent = code;
+  row.appendChild(codeEl);
+
+  const meta = [];
+  if (info.vsAi === true) meta.push(t('lobby.liveVsAi'));
+  const p1 = colors.p1 ? colorLabel(colors.p1) : t('lobby.colorNotChosen');
+  const p2 = colors.p2 ? colorLabel(colors.p2) : t('lobby.colorNotChosen');
+  meta.push(`${p1} — ${p2}`);
+  if (Number.isFinite(info.turnNumber)) meta.push(t('lobby.liveTurn', { turn: info.turnNumber }));
+  if (info.phase === 'battle') meta.push(t('battle.title'));
+
+  const metaEl = document.createElement('span');
+  metaEl.className = 'lobby-room-meta';
+  metaEl.textContent = meta.join(' · ');
+  row.appendChild(metaEl);
+
+  const watchBtn = document.createElement('button');
+  watchBtn.type = 'button';
+  watchBtn.className = 'lobby-room-watch';
+  watchBtn.dataset.room = code;
+  watchBtn.textContent = t('lobby.watch');
+  row.appendChild(watchBtn);
+  return row;
+}
+
+// Перерисовать список идущих партий из lobbyStats.liveRooms (сервер отдаёт только
+// запущенные комнаты с фазой не gameOver). Пустой список прячет весь блок.
+function renderLobbyRooms() {
+  if (!lobbyRoomsEl) return;
+  const list = Array.isArray(lobbyStats.liveRooms) ? lobbyStats.liveRooms : [];
+  lobbyRoomsEl.textContent = '';
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object' || typeof entry.roomId !== 'string') continue;
+    lobbyRoomsEl.appendChild(lobbyRoomRow(entry));
+  }
+  if (lobbyRoomsWrapEl) lobbyRoomsWrapEl.hidden = lobbyRoomsEl.childElementCount === 0;
+}
+
+// Один запрос GET /api/stats (без новых событий протокола): тот же payload, что в stats_update.
+async function pollLobbyStats() {
+  if (lobbyPollBusy) return;
+  lobbyPollBusy = true;
+  try {
+    const res = await fetch('/api/stats', { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data && typeof data === 'object' && !roomId && lobbyOpen) {
+      lobbyStats = data;
+      renderLobbyStats();
+    }
+  } catch (err) {
+    /* сеть недоступна — попробуем на следующем тике */
+  } finally {
+    lobbyPollBusy = false;
+  }
+}
+
+function stopLobbyPoll() {
+  if (!lobbyPollTimer) return;
+  clearInterval(lobbyPollTimer);
+  lobbyPollTimer = null;
+}
+
+// Запустить/остановить опрос по состоянию экрана (лобби открыто, комнаты нет, вкладка видима).
+function syncLobbyPoll() {
+  const hidden = typeof document !== 'undefined' && document.hidden === true;
+  const need = lobbyOpen && !roomId && !hidden;
+  if (!need) {
+    stopLobbyPoll();
+    return;
+  }
+  if (lobbyPollTimer) return;
+  lobbyPollTimer = setInterval(pollLobbyStats, LOBBY_ROOMS_POLL_MS);
+  pollLobbyStats();
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => syncLobbyPoll());
 }
 
 // Общая подсказка лобби. Пока показан отказ комнаты (lobbyNotice), она не перетирает его.
@@ -3122,6 +3291,8 @@ function setLobbyOpen(open) {
   if (document.body) document.body.classList.toggle('lobby-open', lobbyOpen);
   if (lobbyEl) lobbyEl.style.display = lobbyOpen ? '' : 'none';
   if (lobbyOpen) renderLobby();
+  // Ступень N2: опрос /api/stats нужен только на открытом лобби без комнаты.
+  syncLobbyPoll();
 }
 
 // Форма ввода кода — пока комната не выбрана; блок ожидания — когда комната уже есть.
@@ -3137,6 +3308,8 @@ function renderLobby() {
   renderLobbyPalette();
   renderLobbyStats();
   refreshLobbyHint();
+  // Ступень N2: список идущих партий обновляется опросом /api/stats, пока лобби открыто.
+  syncLobbyPoll();
 }
 
 // Ступень L1: подпись цвета знамени из словаря (ru: Синий/…, en: Blue/…).
@@ -3195,6 +3368,11 @@ function makeRoomCode() {
 function emitJoin() {
   if (!roomId || joinedRoomId === roomId) return;
   joinedRoomId = roomId;
+  // Ступень N2: наблюдатель входит без слота игрока, сессии и цвета знамени.
+  if (spectateMode) {
+    socket.emit('join_room', { roomId, spectate: true, rulesVersion: 1 });
+    return;
+  }
   // Ступень I3: vsAi: true уходит только из режима «Против ИИ» (PvP-payload прежний).
   const payload = vsAiMode
     ? { roomId, sessionId: activeSessionId, vsAi: true }
@@ -3238,6 +3416,61 @@ function enterAiRoom() {
   showLobbyHint(() => t('lobby.aiStarting'));
   emitJoin();
   if (pendingColor) socket.emit('choose_color', { roomId, color: pendingColor });
+}
+
+// Ступень N2: вход наблюдателем — по кнопке «Смотреть» в лобби или по ссылке ?room=...&spectate=1.
+// Слот игрока и сессия не создаются: сервер отвечает room_joined { role: 'spectator' } + state_sync.
+function enterSpectateRoom(rawCode) {
+  const code = normalizeRoomCode(rawCode);
+  if (!isValidRoomCode(code)) {
+    setLobbyHint(() => t('lobby.invalidCode'));
+    return;
+  }
+  roomId = code;
+  joinedRoomId = '';
+  spectateMode = true;
+  vsAiMode = false;
+  lobbyWaiting = false;
+  updateRoomLabel();
+  setLobbyOpen(true);
+  showLobbyHint(() => t('spectator.connecting', { room: code }));
+  emitJoin();
+}
+
+// Признак наблюдателя на body: CSS прячет игровые кнопки, панель награды и «Новую игру».
+function setSpectatorBody(on) {
+  if (document.body) document.body.classList.toggle('spectator', Boolean(on));
+}
+
+// Ступень N2: «Выйти в лобби» — снимаем роль зрителя и выходим из Socket.IO-комнаты.
+// Слот игрока сервер не освобождает: зритель его и не занимал.
+function leaveSpectate() {
+  const watched = roomId;
+  cancelActiveAnimation();
+  hideBanner();
+  hideGameOver();
+  isSpectator = false;
+  spectateMode = false;
+  myPlayerId = null;
+  state = null;
+  prevState = null;
+  lastActionId = null;
+  lastBattle = null;
+  spellMode = null;
+  gameOver = false;
+  roomId = '';
+  joinedRoomId = '';
+  lobbyWaiting = true;
+  roomColors = { p1: null, p2: null };
+  fogView = null;
+  setSpectatorBody(false);
+  if (watched) socket.emit('leave_spectate', { roomId: watched });
+  clearRoomQuery();
+  updateRoomLabel();
+  setLobbyOpen(true);
+  showLobbyHint(() => t('lobby.defaultHint'));
+  renderStatus();
+  renderHeroPanel();
 }
 
 // Ссылка-приглашение в буфер обмена (с фолбэком на выделение поля).
@@ -3332,6 +3565,28 @@ if (lobbyPaletteEl) {
   });
 }
 
+// Ступень N2: кнопка «Смотреть» в списке идущих партий — вход наблюдателем.
+if (lobbyRoomsEl) {
+  lobbyRoomsEl.addEventListener('click', (event) => {
+    const target =
+      event.target && typeof event.target.closest === 'function'
+        ? event.target.closest('.lobby-room-watch')
+        : null;
+    if (!target) return;
+    const code = target.dataset ? target.dataset.room : null;
+    playSfx('click');
+    enterSpectateRoom(code);
+  });
+}
+
+// Ступень N2: «Выйти в лобби» из режима наблюдателя.
+if (spectatorLeaveBtn) {
+  spectatorLeaveBtn.addEventListener('click', () => {
+    playSfx('click');
+    leaveSpectate();
+  });
+}
+
 // Кнопка «Новая игра» на экране победы/поражения: партию сбрасывает сервер.
 if (restartBtn) {
   restartBtn.addEventListener('click', () => {
@@ -3398,6 +3653,21 @@ socket.on('connect', () => {
 });
 
 socket.on('room_joined', (payload) => {
+  // Ступень N2: наблюдатель получает role: 'spectator' вместо слота игрока —
+  // своего героя у него нет (myPlayerId = null), зато есть вся карта без тумана.
+  if (payload && payload.role === 'spectator') {
+    isSpectator = true;
+    spectateMode = true;
+    myPlayerId = null;
+    vsAiMode = false;
+    lobbyWaiting = false;
+    setSpectatorBody(true);
+    log(t('spectator.joined', { room: payload.roomId }), undefined, 'event');
+    if (lobbyOpen) renderLobby();
+    renderStatus();
+    renderHeroPanel();
+    return;
+  }
   myPlayerId = payload.playerId;
   // Ступень I3: режим «Против ИИ» приходит только в AI-комнате (в PvP поля нет).
   vsAiMode = payload.vsAi === true;
@@ -3504,6 +3774,11 @@ socket.on('state_sync', (payload) => {
   lastActionId = null;
   cameraFree = false; // H3: после реконнекта камера снова следует за героем
   state = payload.state;
+  // Ступень N2: наблюдателю партия отдаётся сразу — лобби закрываем, экран помечаем.
+  if (isSpectator) {
+    setSpectatorBody(true);
+    setLobbyOpen(false);
+  }
   // Ступень F3: после F5/реконнекта память тумана восстанавливается из sessionStorage.
   updateFog({ load: true });
   // Ступень J1: человеческая строка журнала.
@@ -3852,6 +4127,15 @@ window.tbsDebug = {
   get stats() {
     return lobbyStats;
   },
+  // Ступень N2: режим наблюдателя и список идущих партий (для живого смоука).
+  get spectator() {
+    return {
+      active: isSpectator,
+      roomId,
+      liveRooms: Array.isArray(lobbyStats.liveRooms) ? lobbyStats.liveRooms : [],
+      polling: lobbyPollTimer !== null,
+    };
+  },
   // Ступень G3: масштабы буферов канв (буфер / логический размер) для живого смоука.
   get canvasScale() {
     return canvasScaleSummary();
@@ -3885,7 +4169,11 @@ updateRestartLabel();
 
 // Ступень G4: стартовый экран лобби (без ?room=... — форма, с ?room=... — блок ожидания).
 setLobbyOpen(true);
-if (roomId) showWaitingRoomHint();
+if (roomId) {
+  // Ступень N2: ?room=...&spectate=1 — входим наблюдателем, а не игроком.
+  if (spectateMode) showLobbyHint(() => t('spectator.connecting', { room: roomId }));
+  else showWaitingRoomHint();
+}
 
 // Ступень G3: буферы канв под DPR и подписка на ресайз/смену DPR (до первой отрисовки).
 syncCanvasBuffers();

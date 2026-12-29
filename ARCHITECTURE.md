@@ -69,7 +69,8 @@ homework/
     server.js         # Express + Socket.IO: точка входа, транспорт событий, animationLock, проводка персистентности; G4: room_colors/choose_color/restart_game; H3: логи отказов join_room ([lobby] rejected join ...); I3: комнаты «Против ИИ» (vsAi в join_room/room_joined/game_start), runBot/emitBotEvent (автоход бота p2 после animation_complete/таймаута/реконнекта), логи [ai] ...
     rooms.js          # комнаты в памяти: joinRoom, leaveRoom, markDisconnected, deleteRoom, listRooms, getRoom, exportRooms, importRooms; G4: цвета знамён (roomColors, chooseColor), restartRoom; I3: vsAi-комната (бот p2: isAi, connected, socketId null), markDisconnected/reap и снапшот не ждут бота
     persistence.js    # ступень B: файл-снапшот комнат (load/save, debounce, atomic tmp+rename)
-    engine.js         # чистая логика карты и состояния: createInitialState, applyAction, finishBattle (H3: MAP_WIDTH 24, MAP_HEIGHT 18 — 432 тайла, 6 шахт, 4 сундука, 12 монстров включая cavalry/mage; E5: hero.mana и +2 маны за end_turn; E6: MONSTER_TILES со stacks — смешанные отряды; G1.1: MOVE_RANGE 5, MAX_MOVE_POINTS 8, hero.movePoints, not_enough_moves; G1.2: players[].color, PLAYER_COLORS, choose_color, applyChooseColor, color_taken)
+    stats.js          # ступени K1+N1: статистика завершённых партий (init/recordGame/getStats); файл по умолчанию — os.homedir()/.crown-and-magic/stats.json (вне Git-репозитория, STATS_PATH переопределяет), атомарно tmp+rename; миграция из старого data/stats.json (LEGACY_FILE_PATH); формат v2: totalFinished, pvpFinished, aiHumanWins, aiBotWins, p1Wins, p2Wins, winsByColor { blue, red, green, gold }, totalTurns + вычисляемый avgTurns; v1 читается без потерь, disabled при SNAPSHOT_DISABLED=1
+    engine.js         # чистая логика карты и состояния: createInitialState, applyAction, finishBattle (H3: MAP_WIDTH 24, MAP_HEIGHT 18 — 432 тайла, 6 шахт, 4 сундука, 12 монстров включая cavalry/mage; E5: hero.mana и +2 маны за end_turn; E6: MONSTER_TILES со stacks — смешанные отряды; G1.1: MOVE_RANGE 5, MAX_MOVE_POINTS 8, hero.movePoints, not_enough_moves; G1.2: players[].color, PLAYER_COLORS, choose_color, applyChooseColor, color_taken; N1: state.turnNumber — старт 1, +1 в applyEndTurn, фолбэк для старых снапшотов)
     battle.js         # чистая логика боя: createBattle, applyBattleAction, autoPlayNeutral, normalizeBattle (D); UNIT_TYPES + calcDamage (E4); SPELLS (fireball + heal) и мана героя (E5); monsterStacks (E6: { type, count } | { stacks }); G2: ответный удар (retaliated), ближний бой стрелков (isBlockedInMelee, effectiveRange, удар вполсилы), действие defend (+DEFEND_BONUS к защите); G3: topHp юнита (makeUnit, фолбэк в normalizeBattle, heal поднимает до hp)
     ai.js             # ступень I (I1/I2): боевой ИИ p2 (chooseAiAction, runAiBattleTurn: заклинания, добивание, defend) и стратегический ИИ на карте (chooseAiAdventureAction, runAiBattlePhase, runAiAdventureTurn, unitPower/stackPower/armyPower/monsterPower, AI_RECRUIT_ORDER, AI_CHEST_GOLD_THRESHOLD); чистая логика без сокетов
     ai_turn.js        # ступень I3: чистый оркестратор хода бота — advanceBotTurn(state) → { ok, events } (state_update с botActions/finalBattle, battle_update, game_over); без сокетов, таймеров и Math.random
@@ -195,6 +196,8 @@ Tile:
 | `animation_complete` | `{ roomId, actionId }` | Подтверждение окончания анимации: клиент шлёт через 500 мс после `state_update` / `battle_update` с тем же `actionId`. Для `game_start` / `game_over` и для `state_sync` (реконнект) не отправляется. |
 | `choose_color` | `{ roomId, color }` | Ступень G4: выбор цвета знамени в лобби (`blue` \| `red` \| `green` \| `gold`); цвет хранится в комнате и попадает в `state` при старте/«Новой игре», а в свой ход в `adventure` применяется и как действие карты (`state_update` + `animationLock`). Ответ — `room_colors { colors, playerId }` или `action_rejected`. |
 | `restart_game` | `{ roomId }` | Ступень G4: кнопка «Новая игра» на экране победы/поражения. Разрешено только в `phase === "gameOver"`; сбрасывает партию, сохраняя состав и цвета комнаты, и рассылает `game_start { state, restarted: true }`. Отказы: `no_room`, `not_in_room`, `no_game`, `wrong_phase`. |
+| `leave_spectate` | `{ roomId }` | Ступень N2: зритель вернулся в лобби — сокет убирается из `room.spectators` и из Socket.IO-комнаты (рассылка ему больше не идёт); слоты игроков, `state` и `animationLock` не меняются. |
+| `join_room` с `spectate: true` | `{ roomId, spectate: true }` | Ступень N2: вход наблюдателем (см. раздел «Режим наблюдателя — ступень N2»). |
 
 ```
 Action (карта):
@@ -218,7 +221,7 @@ BattleAction (бой):
 
 | Событие | Payload | Кому | Описание |
 | --- | --- | --- | --- |
-| `room_joined` | `{ playerId, roomId, waiting, reconnected, vsAi? }` | вошедшему сокету | Ответ на `join_room`. `waiting: true` — ждём второго игрока; `reconnected: true` — возврат в существующий слот по `sessionId`. `vsAi: true` (ступень I3) добавляется только в комнате «Против ИИ». |
+| `room_joined` | `{ playerId, roomId, waiting, reconnected, vsAi? }` | вошедшему сокету | Ответ на `join_room`. `waiting: true` — ждём второго игрока; `reconnected: true` — возврат в существующий слот по `sessionId`. `vsAi: true` (ступень I3) добавляется только в комнате «Против ИИ». Ступень N2: наблюдателю приходит `{ role: 'spectator', roomId, waiting: false, reconnected: false }` (без `playerId`), сразу за ним — `state_sync { state }`. |
 | `game_start` | `{ state, vsAi? }` (или `{ state, restarted: true }`) | `io.to(roomId)` | Игра началась; `state` — начальное `GameState`. `restarted: true` — «Новая игра» после `gameOver` (состав и цвета комнаты сохранены). `vsAi: true` (ступень I3) — только первый старт AI-комнаты. Закрывает экран лобби и сбрасывает память тумана. |
 | `room_colors` | `{ colors, playerId? }` | `io.to(roomId)` | Ступень G4: цвета знамён комнаты `{ p1: цвет \| null, p2: цвет \| null }` (`null` — игрок ещё не вошёл); `playerId` есть при выборе цвета (`choose_color`). Клиент обновляет палитру лобби: свой цвет подсвечен, цвет соперника заблокирован. |
 | `state_sync` | `{ state }` | вернувшемуся сокету | Актуальное состояние после переподключения в уже идущую партию (вместо `game_start`). Клиент рендерит его сразу, без анимации и без `animation_complete`. |
@@ -231,9 +234,9 @@ BattleAction (бой):
 
 ## Причины `action_rejected`
 
-Полный список: `no_game`, `not_in_room`, `wrong_phase`, `bad_action`, `not_your_turn`, `out_of_bounds`, `impassable`, `occupied`, `too_far`, `already_built`, `barracks_required`, `not_enough_gold`, `color_taken`, `unknown_action`, `no_battle`, `no_current_unit`, `not_your_unit`, `wrong_unit`, `no_target`, `out_of_range`, `unknown_spell`, `not_enough_mana`, `animation_in_progress`, `auto_play_loop`.
+Полный список: `no_game`, `not_in_room`, `wrong_phase`, `bad_action`, `not_your_turn`, `out_of_bounds`, `impassable`, `occupied`, `too_far`, `already_built`, `barracks_required`, `not_enough_gold`, `color_taken`, `unknown_action`, `no_battle`, `no_current_unit`, `not_your_unit`, `wrong_unit`, `no_target`, `out_of_range`, `unknown_spell`, `not_enough_mana`, `animation_in_progress`, `auto_play_loop`, `spectator_readonly` (ступень N2).
 
-- Общие (сервер и форма действия): `no_game`, `not_in_room`, `animation_in_progress`, `wrong_phase`, `bad_action`.
+- Общие (сервер и форма действия): `no_game`, `not_in_room`, `animation_in_progress`, `wrong_phase`, `bad_action`, `spectator_readonly` (ступень N2: зритель в `action`, `battle_action`, `choose_color`, `restart_game`).
 - Карта (`action`): `not_your_turn`, `out_of_bounds`, `impassable`, `occupied`, `too_far`, `already_built`, `barracks_required`, `not_enough_gold`, `color_taken`, `unknown_action`.
 - Бой (`battle_action`): `no_battle`, `no_current_unit`, `not_your_unit`, `wrong_unit`, `no_target`, `out_of_range`, `occupied`, `too_far`, `unknown_action`, `auto_play_loop`.
 
@@ -964,6 +967,39 @@ npm test          # = node --test (автообнаружение test/*.test.js
 - Чистая логика окна — `public/rules_modal.js`: `RULES_EVENTS` (`toggle`/`close`/`backdrop`/`escape`), `rulesModalNext(open, event)`, `isRulesBackdropClick(target)`, `isRulesEscape(event)`; `client.js` использует их в `isRulesOpen()`/`setRulesOpen(open)` (переключает `hidden`, класс `body.rules-open`, фокус на ×) и в обработчиках кнопки, ×, фона и `keydown`. Отладка: `window.tbsDebug.rulesOpen`.
 - Стили (`style.css`): `#rules-btn`, `.modal`, `.modal[hidden]`, `.modal-backdrop`, `.modal-card`, `.modal-head`, `.modal-body` (`overflow-y: auto`), `.modal-foot`, `#rules-close`, `#rules-ok`, `.rules-section`/`.rules-list`/`.rules-text`/`.rules-table`.
 - Тесты: `test/rules_modal.test.js` — 15 тестов (5 сьютов: открытие/закрытие, разметка и числа, таблица юнитов, стили, проводка `client.js`).
+
+## Режим наблюдателя — ступень N2
+
+Просмотр идущей партии третьим лицом: без слота игрока, без права действий, с полностью снятым туманом войны.
+
+### Список идущих партий (`rooms.listLiveRooms`, `server.js`)
+
+- `rooms.listLiveRooms()` → `[{ roomId, vsAi, colors: { p1, p2 }, turnNumber, phase }]`. В список попадают **только** запущенные комнаты с `state` и фазой не `gameOver` (ожидающая второго игрока — ещё не партия, завершённая — уже не интересна). Цвета берутся из `state.players[].color` с фолбэком на цвета комнаты; `turnNumber` — из `state.turnNumber` (фолбэк `1`).
+- `statsPayload()` = `{ ...stats.getStats(), activeRooms: rooms.listRooms().length, liveRooms: rooms.listLiveRooms() }`, поэтому список приходит и в `GET /api/stats`, и в `stats_update` (при подключении сокета и после `game_over`). Прежние поля и триггеры рассылки не менялись; лишний `stats_update` при старте комнаты **не** отправляется (это ломало бы старые тесты статистики).
+- Лобби (`client.js`): блок `#lobby-rooms-wrap`/`#lobby-rooms` в `#lobby` — строки с кодом, режимом («против ИИ»), цветами знамён, ходом, фазой и кнопкой «Смотреть» (`data-room`). Список перерисовывается из `renderLobbyStats()` (обработчик `stats_update` остался прежним). Пока открыто лобби, игрок не в комнате и вкладка видима, клиент раз в 5 с (`LOBBY_ROOMS_POLL_MS`) подтягивает `GET /api/stats` (`pollLobbyStats`/`syncLobbyPoll`, перезапуск по `visibilitychange`).
+
+### Вход наблюдателем (`join_room { roomId, spectate: true }`)
+
+1. Проверки: `no_room` (комнаты нет), `no_game` (не запущена / нет `state`); без `spectate` работает прежний путь и отказ `room_already_started`.
+2. `socket.join(roomId)` + `rooms.addSpectator(roomId, socket.id)` — сокет получает `state_update`/`battle_update`/`game_over` как обычный участник комнаты.
+3. Ответы сокету: `room_joined { role: 'spectator', roomId, waiting: false, reconnected: false }`, затем `state_sync { state }`.
+4. Зритель **не** попадает в `room.players`: он хранится в ленивом `room.spectators` (`Set`, создаётся только при первом зрителе), поэтому не занимает слот, не влияет на `room_full`, `markDisconnected`/`scheduleReap` и не попадает в `animationLock.waitingFor` (ходы игроков и бота идут без его подтверждений). В `listRooms()`/`exportRooms()`/снапшот зрители не пишутся.
+5. Любые действия зрителя (`action`, `battle_action`, `choose_color`, `restart_game`) отклоняются `action_rejected { reason: 'spectator_readonly' }` — проверка идёт после `no_game` и до `not_in_room`.
+6. `leave_spectate { roomId }` — зритель вернулся в лобби: `rooms.removeSpectator(socket.id)` + `socket.leave(roomId)`; слоты игроков, `state` и `animationLock` не меняются. При `disconnect` зритель так же вычищается (`markDisconnected` его не видит и возвращает `null`).
+
+### Клиент (`public/client.js`, `index.html`, `style.css`, `i18n.js`)
+
+- Вход: кнопка «Смотреть» в списке идущих партий (`enterSpectateRoom`) или ссылка `?room=…&spectate=1` (`spectateMode`), затем `emitJoin()` шлёт `{ roomId, spectate: true, rulesVersion: 1 }` без `sessionId`/`vsAi`.
+- После `room_joined { role: 'spectator' }` — `isSpectator = true`, `myPlayerId = null`, `body.spectator`; `state_sync` закрывает лобби (`setLobbyOpen(false)`) и рендерит партию.
+- Туман войны снят полностью: `updateFog` → `fogViewFor(state, myPlayerId, null, { revealAll: true })`, память разведки в `sessionStorage` зритель не читает и не пишет.
+- Кнопки: `canActInAdventure`/`canChooseReward`/`myBattleUnit` возвращают `false`/`null`, CSS `body.spectator` скрывает `#action-bar`, `.battle-controls`, `#reward-panel` и `#restart-btn`; `animation_complete` зритель не отправляет (сервер его и не ждёт).
+- В `#status-panel` — плашка `#spectator-bar` («Режим наблюдателя») с кнопкой `#spectator-leave` («Выйти в лобби»): `leaveSpectate()` сбрасывает локальное состояние, шлёт `leave_spectate`, убирает `?room=`/`?spectate=` из адресной строки и возвращает лобби.
+- Словари: `lobby.liveRooms`, `lobby.liveVsAi`, `lobby.liveTurn`, `lobby.watch`, `spectator.badge`, `spectator.leave`, `spectator.connecting`, `spectator.joined`, `reject.spectator_readonly` (RU/EN), `REJECT_MESSAGES.spectator_readonly` в `messages_ru.js`; `stripRoomFromLocation` убирает и `spectate`.
+- Отладка: `window.tbsDebug.spectator` → `{ active, roomId, liveRooms, polling }`.
+
+### Тесты
+
+`test/spectator.test.js` (26 тестов, 4 сьюта): юнит-тесты `listLiveRooms`/зрителей без сокетов; сокет-интеграция (вход зрителем, регресс `room_already_started` без `spectate`, одинаковые `state_update`, независимость `animationLock`, `spectator_readonly` ×4, `leave_spectate`, партия до `game_over` с исчезновением комнаты из `liveRooms`); reap при `GRACE_MS=200`; статика сервера/разметки/стилей/клиента/словарей. Механически обновлены `test/stats.test.js` (хелпер `payloadStats` + `liveRooms: []`, regex `statsPayload()`) и `test/messages_ru.test.js` (`'spectator_readonly'` в списке причин).
 
 ## Ограничения этапа 0
 

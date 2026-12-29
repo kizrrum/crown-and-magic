@@ -242,6 +242,8 @@ function createInitialState(roomId) {
     phase: 'adventure',
     currentPlayerId: 'p1',
     actionSeq: 0,
+    // N1: номер текущего хода (старт 1, +1 на каждом end_turn) — для статистики партий.
+    turnNumber: 1,
     players: [
       {
         id: 'p1',
@@ -602,6 +604,9 @@ function applyEndTurn(state) {
 
   next.currentPlayerId = nextPlayer.id;
   next.actionSeq += 1;
+  // N1: счётчик ходов партии; фолбэк для старых снапшотов без turnNumber — начинаем с 1.
+  next.turnNumber =
+    (Number.isInteger(next.turnNumber) && next.turnNumber > 0 ? next.turnNumber : 1) + 1;
 
   return { ok: true, state: next };
 }

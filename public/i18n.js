@@ -50,6 +50,8 @@ const RU = {
   'lobby.defaultHint': 'Выберите цвет знамени и создайте комнату или войдите по коду.',
   'lobby.stats': 'Сыграно партий: {total} · Побед над ИИ: {aiWins} · Активных комнат: {activeRooms}',
   'lobby.statsInitial': 'Сыграно партий: 0 · Побед над ИИ: 0 · Активных комнат: 0',
+  'lobby.statsExtra': 'Лидер по цветам: {leader} · Средняя длина партии: {avgTurns} ход.',
+  'lobby.noData': '—',
   'lobby.waitingRoom': 'Комната {room}: ожидание соперника…',
   'lobby.waitingRoomWithColor': 'Комната {room}: ожидание соперника… Ваш цвет знамени: {color}.',
   'lobby.yourColor': 'Ваш цвет знамени: {color}.',
@@ -66,6 +68,15 @@ const RU = {
   'lobby.colorNotChosen': 'не выбран',
   'lobby.roomAlreadyStarted': 'Комната{label} уже идёт. Создайте новую комнату или введите другой код.',
   'lobby.roomFullRejected': 'Комната{label} заполнена. Создайте новую комнату или введите другой код.',
+  // Ступень N2: список идущих партий и вход наблюдателем
+  'lobby.liveRooms': 'Идущие партии',
+  'lobby.liveVsAi': 'против ИИ',
+  'lobby.liveTurn': 'ход {turn}',
+  'lobby.watch': 'Смотреть',
+  'spectator.badge': 'Режим наблюдателя',
+  'spectator.leave': 'Выйти в лобби',
+  'spectator.connecting': 'Подключение к комнате {room} как наблюдатель…',
+  'spectator.joined': 'Наблюдение за комнатой {room}',
 
   // --- Цвета ---
   'color.blue': 'Синий',
@@ -253,6 +264,8 @@ const RU = {
   'reject.room_full': 'Комната заполнена',
   'reject.already_in_room': 'Вы уже в этой комнате',
   'reject.no_room': 'Комната не найдена — создайте новую',
+  // Ступень N2: зритель не может действовать за игроков
+  'reject.spectator_readonly': 'Режим наблюдателя: действия недоступны',
   'reject.unknown': 'Не удалось выполнить действие',
   'rejectBattle.too_far': 'Слишком далеко: отряд не может пройти столько за один ход',
 
@@ -364,6 +377,8 @@ const EN = {
   'lobby.defaultHint': 'Pick a banner color and create a room or join by code.',
   'lobby.stats': 'Games played: {total} · Wins vs AI: {aiWins} · Active rooms: {activeRooms}',
   'lobby.statsInitial': 'Games played: 0 · Wins vs AI: 0 · Active rooms: 0',
+  'lobby.statsExtra': 'Color leader: {leader} · Average game length: {avgTurns} turns',
+  'lobby.noData': '—',
   'lobby.waitingRoom': 'Room {room}: waiting for an opponent…',
   'lobby.waitingRoomWithColor': 'Room {room}: waiting for an opponent… Your banner color: {color}.',
   'lobby.yourColor': 'Your banner color: {color}.',
@@ -380,6 +395,14 @@ const EN = {
   'lobby.colorNotChosen': 'not chosen',
   'lobby.roomAlreadyStarted': 'Room{label} is already in progress. Create a new room or enter another code.',
   'lobby.roomFullRejected': 'Room{label} is full. Create a new room or enter another code.',
+  'lobby.liveRooms': 'Live games',
+  'lobby.liveVsAi': 'vs AI',
+  'lobby.liveTurn': 'turn {turn}',
+  'lobby.watch': 'Watch',
+  'spectator.badge': 'Spectator mode',
+  'spectator.leave': 'Back to lobby',
+  'spectator.connecting': 'Connecting to room {room} as a spectator…',
+  'spectator.joined': 'Watching room {room}',
 
   // --- Colors ---
   'color.blue': 'Blue',
@@ -567,6 +590,7 @@ const EN = {
   'reject.room_full': 'The room is full',
   'reject.already_in_room': 'You are already in this room',
   'reject.no_room': 'Room not found — create a new one',
+  'reject.spectator_readonly': 'Spectator mode: actions are not available',
   'reject.unknown': 'Could not perform the action',
   'rejectBattle.too_far': 'Too far: the squad cannot move that far in one turn',
 

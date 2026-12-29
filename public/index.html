@@ -58,6 +58,13 @@
       <div id="lobby-hint" class="lobby-hint">Выберите цвет знамени и создайте комнату или войдите по коду.</div>
       <!-- Ступень K1: компактная плашка статистики партий внизу лобби -->
       <div id="lobby-stats" class="lobby-stats" aria-live="polite">Сыграно партий: 0 · Побед над ИИ: 0 · Активных комнат: 0</div>
+      <!-- Ступень N1: расширенная сводка статистики (лидер по цветам, средняя длина партии) -->
+      <div id="lobby-stats-extra" class="lobby-stats-extra" aria-live="polite"></div>
+      <!-- Ступень N2: список идущих партий — кнопка «Смотреть» входит наблюдателем -->
+      <div id="lobby-rooms-wrap" class="lobby-rooms" hidden>
+        <span class="lobby-label" data-i18n="lobby.liveRooms">Идущие партии</span>
+        <div id="lobby-rooms" class="lobby-rooms-list" aria-live="polite"></div>
+      </div>
     </section>
 
 
@@ -176,6 +183,11 @@
       <div class="status-header">
         <h2>Статус</h2>
         <span id="turn-badge" class="turn-badge turn-badge--other">Ожидание</span>
+      </div>
+      <!-- Ступень N2: плашка режима наблюдателя с возвратом в лобби -->
+      <div id="spectator-bar" class="spectator-bar" hidden>
+        <span class="spectator-badge" data-i18n="spectator.badge">Режим наблюдателя</span>
+        <button id="spectator-leave" type="button" data-i18n="spectator.leave">Выйти в лобби</button>
       </div>
       <div class="status-grid">
         <div>Ты: <span id="you">—</span></div>
