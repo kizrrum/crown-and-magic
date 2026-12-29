@@ -1804,3 +1804,30 @@ body.spectator #reward-panel,
 body.spectator #restart-btn {
   display: none;
 }
+
+/* ---------------------------------------------------------------------------
+   Ступень O1: интерактивный фон стартового лобби (магические частицы, Canvas 2D)
+   --------------------------------------------------------------------------- */
+
+/* Канва частиц лежит под интерфейсом и не перехватывает клики; видна только в лобби. */
+#lobby-bg-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: none;
+  pointer-events: none;
+  z-index: 0;
+}
+
+body.lobby-open #lobby-bg-canvas {
+  display: block;
+}
+
+/* Шапка и контент рисуются поверх фоновой канвы. */
+.topbar,
+main {
+  position: relative;
+  z-index: 1;
+}
+

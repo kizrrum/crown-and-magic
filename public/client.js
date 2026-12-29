@@ -47,6 +47,7 @@ import {
   syncCanvasBuffer,
   logicalSizeOf,
   canvasScaleOf,
+  applyCanvasScale,
 } from './canvas_scale.js';
 import {
   FOG_STATE,
@@ -99,6 +100,14 @@ import {
   hasKey,
   BUTTON_LABEL_KEYS,
 } from './i18n.js';
+// Ступень O1: интерактивный фон стартового лобби — магические частицы (чистый Canvas 2D,
+// детерминированный mulberry32 — без случайности).
+import {
+  createParticleField,
+  resizeParticleField,
+  stepParticles,
+  drawParticles,
+} from './lobby_particles.js';
 
 const params = new URLSearchParams(window.location.search);
 // Ступень G4: без ?room=... показываем стартовое лобби; с ?room=... — автоподключение как раньше.
@@ -187,6 +196,8 @@ const rewardLevelBtn = document.getElementById('reward-level');
 const battlePanel = document.getElementById('battle-panel');
 const mapCanvas = document.getElementById('map-canvas');
 const battleCanvas = document.getElementById('battle-canvas');
+// Ступень O1: фоновая канва частиц стартового лобби (видна только при body.lobby-open).
+const lobbyBgCanvas = document.getElementById('lobby-bg-canvas');
 const gameOverEl = document.getElementById('game-over');
 const soundToggleBtn = document.getElementById('sound-toggle');
 const battleBannerEl = document.getElementById('battle-banner');
@@ -588,6 +599,8 @@ if (typeof window.matchMedia === 'function') {
     // Перерисовать статичный кадр и запустить/остановить idle-цикл под новую настройку.
     if (state) renderAll();
     else syncIdleLoop();
+    // Ступень O1: фон лобби — статичный кадр при reduce, иначе снова запускаем цикл.
+    syncLobbyParticles();
   };
   if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onMotionPrefChange);
   else if (typeof mq.addListener === 'function') mq.addListener(onMotionPrefChange);
@@ -1534,6 +1547,137 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
     if (state) renderAll();
     else syncIdleLoop();
   });
+}
+
+// ---------------------------------------------------------------------------
+// Ступень O1: интерактивный фон стартового лобби — магические частицы (Canvas 2D).
+// Цикл живёт только пока открыто лобби, вкладка видима и движение не отключено;
+// при входе в партию/режим наблюдателя (setLobbyOpen(false)) rAF отменяется,
+// а при prefers-reduced-motion рисуется один статичный кадр.
+// ---------------------------------------------------------------------------
+
+let lobbyParticleField = null;   // поле частиц (lobby_particles.js)
+let lobbyParticleRafId = null;   // id rAF-цикла (null — цикл остановлен)
+let lobbyParticleLastMs = 0;     // метка прошлого кадра, мс
+let lobbyParticleFrames = 0;     // счётчик отрисованных кадров (tbsDebug)
+let lobbyPointer = null;         // курсор в логических px канвы (pointermove)
+
+// Логический размер фоновой канвы = размер окна (CSS: position: fixed; inset: 0).
+function lobbyParticleSize() {
+  const win = typeof window !== 'undefined' ? window : null;
+  const width = Math.max(1, Math.round((win && win.innerWidth) || 1));
+  const height = Math.max(1, Math.round((win && win.innerHeight) || 1));
+  return { width, height };
+}
+
+// Буфер канвы под devicePixelRatio (canvas_scale.js) + поле частиц под новый размер.
+function syncLobbyParticleCanvas() {
+  if (!lobbyBgCanvas) return null;
+  const size = lobbyParticleSize();
+  syncCanvasBuffer(lobbyBgCanvas, size.width, size.height, readDevicePixelRatio(window), size.width);
+  if (!lobbyParticleField) {
+    lobbyParticleField = createParticleField({ width: size.width, height: size.height });
+  } else if (lobbyParticleField.width !== size.width || lobbyParticleField.height !== size.height) {
+    resizeParticleField(lobbyParticleField, size.width, size.height);
+  }
+  return lobbyParticleField;
+}
+
+// Один кадр: очистка + аддитивное свечение частиц (масштаб DPR — через setTransform).
+function renderLobbyParticleFrame() {
+  if (!lobbyBgCanvas || !lobbyParticleField) return;
+  const ctx = lobbyBgCanvas.getContext('2d');
+  if (!ctx) return;
+  const logical = logicalSizeOf(lobbyBgCanvas, lobbyParticleField.width, lobbyParticleField.height);
+  const scale = canvasScaleOf(lobbyBgCanvas, logical.width);
+  applyCanvasScale(ctx, scale);
+  drawParticles(ctx, lobbyParticleField);
+  lobbyParticleFrames += 1;
+}
+
+// Цикл частиц разрешён только в открытом лобби, на видимой вкладке и без reduce-motion.
+function lobbyParticlesAllowed() {
+  return Boolean(
+    lobbyOpen &&
+      lobbyBgCanvas &&
+      !reducedMotion &&
+      typeof document !== 'undefined' &&
+      !document.hidden
+  );
+}
+
+// Полная остановка цикла: rAF отменяется, новых кадров не будет.
+function stopLobbyParticleLoop() {
+  if (lobbyParticleRafId !== null) {
+    cancelFrame(lobbyParticleRafId);
+    lobbyParticleRafId = null;
+  }
+  lobbyParticleLastMs = 0;
+}
+
+// Кадр цикла: шаг частиц по реальному dt (зажат в MAX_STEP_MS) + отрисовка.
+function lobbyParticleTick(timestamp) {
+  lobbyParticleRafId = null;
+  if (!lobbyParticlesAllowed()) return;
+  const stamp = Number.isFinite(timestamp) ? timestamp : now();
+  const dt = lobbyParticleLastMs > 0 ? stamp - lobbyParticleLastMs : 0;
+  lobbyParticleLastMs = stamp;
+  // Следующий кадр планируем заранее, чтобы цикл не зависел от стоимости рендера.
+  lobbyParticleRafId = requestFrame(lobbyParticleTick);
+  if (lobbyParticleField) stepParticles(lobbyParticleField, dt, lobbyPointer);
+  renderLobbyParticleFrame();
+}
+
+// Запуск/остановка цикла по состоянию лобби (вызывается из setLobbyOpen,
+// visibilitychange, смены reduced-motion и resize).
+function syncLobbyParticles() {
+  if (!lobbyBgCanvas) return;
+  if (!lobbyOpen) {
+    // Лобби закрыто (партия или режим наблюдателя): цикл полностью остановлен.
+    stopLobbyParticleLoop();
+    return;
+  }
+  syncLobbyParticleCanvas();
+  if (!lobbyParticlesAllowed()) {
+    // prefers-reduced-motion или скрытая вкладка — только статичный кадр.
+    stopLobbyParticleLoop();
+    renderLobbyParticleFrame();
+    return;
+  }
+  if (lobbyParticleRafId === null) {
+    lobbyParticleLastMs = 0;
+    lobbyParticleRafId = requestFrame(lobbyParticleTick);
+  }
+}
+
+// Курсор мыши (pointermove) — в логических px канвы; уход курсора и потеря фокуса
+// гасят притяжение, resize пересобирает буфер DPR и масштабирует поле частиц.
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener(
+    'pointermove',
+    (event) => {
+      if (!lobbyOpen || !lobbyBgCanvas) return;
+      const point = canvasPoint(lobbyBgCanvas, event);
+      if (point) lobbyPointer = { x: point.px, y: point.py };
+    },
+    { passive: true }
+  );
+  window.addEventListener('blur', () => {
+    lobbyPointer = null;
+  });
+  window.addEventListener('resize', () => {
+    if (!lobbyOpen) return;
+    syncLobbyParticleCanvas();
+    if (!lobbyParticlesAllowed()) renderLobbyParticleFrame();
+  });
+}
+
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('pointerleave', () => {
+    lobbyPointer = null;
+  });
+  // Пауза при скрытии вкладки: при возврате цикл возобновляется (или рисуется статичный кадр).
+  document.addEventListener('visibilitychange', () => syncLobbyParticles());
 }
 
 function showBanner(text, kind) {
@@ -3293,6 +3437,9 @@ function setLobbyOpen(open) {
   if (lobbyOpen) renderLobby();
   // Ступень N2: опрос /api/stats нужен только на открытом лобби без комнаты.
   syncLobbyPoll();
+  // Ступень O1: цикл частиц фона живёт только в открытом лобби; при setLobbyOpen(false)
+  // (вход в партию или режим наблюдателя) он полностью останавливается.
+  syncLobbyParticles();
 }
 
 // Форма ввода кода — пока комната не выбрана; блок ожидания — когда комната уже есть.
@@ -4126,6 +4273,27 @@ window.tbsDebug = {
   // Ступень K1: статистика партий в плашке лобби (для живого смоука).
   get stats() {
     return lobbyStats;
+  },
+  // Ступень O1: цикл частиц фона лобби (для живого смоука).
+  get lobbyParticles() {
+    const logical = lobbyBgCanvas ? logicalSizeOf(lobbyBgCanvas) : null;
+    return {
+      running: lobbyParticleRafId !== null,
+      frames: lobbyParticleFrames,
+      count: lobbyParticleField ? lobbyParticleField.particles.length : 0,
+      width: lobbyParticleField ? lobbyParticleField.width : 0,
+      height: lobbyParticleField ? lobbyParticleField.height : 0,
+      pointer: lobbyPointer ? { x: lobbyPointer.x, y: lobbyPointer.y } : null,
+      canvas: lobbyBgCanvas
+        ? {
+            width: lobbyBgCanvas.width,
+            height: lobbyBgCanvas.height,
+            logicalWidth: logical ? logical.width : 0,
+            logicalHeight: logical ? logical.height : 0,
+            scale: logical ? canvasScaleOf(lobbyBgCanvas, logical.width) : 1,
+          }
+        : null,
+    };
   },
   // Ступень N2: режим наблюдателя и список идущих партий (для живого смоука).
   get spectator() {
