@@ -101,12 +101,18 @@ import {
   BUTTON_LABEL_KEYS,
 } from './i18n.js';
 // Ступень O1: интерактивный фон стартового лобби — магические частицы (чистый Canvas 2D,
-// детерминированный mulberry32 — без случайности).
+// детерминированный mulberry32 — без случайности). Ступень O2: нити-созвездия, ореолы и
+// шлейф, ударная волна по клику и плотность частиц (Мало / Средне / Много).
 import {
   createParticleField,
   resizeParticleField,
   stepParticles,
   drawParticles,
+  pushParticleWave,
+  normalizeParticleQuality,
+  particleCountForQuality,
+  PARTICLE_QUALITY_STORAGE_KEY,
+  DEFAULT_PARTICLE_QUALITY,
 } from './lobby_particles.js';
 
 const params = new URLSearchParams(window.location.search);
@@ -198,6 +204,8 @@ const mapCanvas = document.getElementById('map-canvas');
 const battleCanvas = document.getElementById('battle-canvas');
 // Ступень O1: фоновая канва частиц стартового лобби (видна только при body.lobby-open).
 const lobbyBgCanvas = document.getElementById('lobby-bg-canvas');
+// Ступень O2: компактный переключатель плотности частиц фона (Мало / Средне / Много).
+const lobbyParticlesSwitchEl = document.getElementById('lobby-particles-switch');
 const gameOverEl = document.getElementById('game-over');
 const soundToggleBtn = document.getElementById('sound-toggle');
 const battleBannerEl = document.getElementById('battle-banner');
@@ -382,6 +390,16 @@ function applyStaticLanguage() {
       if (hasKey(lang, key)) btn.textContent = t(key);
     }
   }
+  // Ступень O2: переключатель плотности частиц фона (Мало / Средне / Много)
+  const particlesSwitch = document.getElementById('lobby-particles-switch');
+  if (particlesSwitch) {
+    particlesSwitch.setAttribute('aria-label', t('lobby.particlesAria'));
+    const particlesLabel = particlesSwitch.querySelector('.lobby-particles-label');
+    if (particlesLabel) particlesLabel.textContent = t('lobby.particlesLabel');
+  }
+  setTextById('lobby-particles-low', 'lobby.particlesLow');
+  setTextById('lobby-particles-medium', 'lobby.particlesMedium');
+  setTextById('lobby-particles-high', 'lobby.particlesHigh');
 
   // Карта, награда, бой
   const mapTitle = document.querySelector('#map-panel h2');
@@ -1562,6 +1580,31 @@ let lobbyParticleLastMs = 0;     // метка прошлого кадра, мс
 let lobbyParticleFrames = 0;     // счётчик отрисованных кадров (tbsDebug)
 let lobbyPointer = null;         // курсор в логических px канвы (pointermove)
 
+// Ступень O2: плотность частиц фона — 'low' (220) | 'medium' (450) | 'high' (750).
+// Выбор хранится в localStorage под ключом cm:particles (как Particle Love).
+function readParticleQualityPref() {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return normalizeParticleQuality(window.localStorage.getItem(PARTICLE_QUALITY_STORAGE_KEY));
+    }
+  } catch (err) {
+    /* localStorage может быть запрещён (приватный режим/политики) */
+  }
+  return DEFAULT_PARTICLE_QUALITY;
+}
+
+function saveParticleQualityPref(quality) {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(PARTICLE_QUALITY_STORAGE_KEY, quality);
+    }
+  } catch (err) {
+    /* ignore */
+  }
+}
+
+let lobbyParticleQuality = readParticleQualityPref();
+
 // Логический размер фоновой канвы = размер окна (CSS: position: fixed; inset: 0).
 function lobbyParticleSize() {
   const win = typeof window !== 'undefined' ? window : null;
@@ -1576,7 +1619,7 @@ function syncLobbyParticleCanvas() {
   const size = lobbyParticleSize();
   syncCanvasBuffer(lobbyBgCanvas, size.width, size.height, readDevicePixelRatio(window), size.width);
   if (!lobbyParticleField) {
-    lobbyParticleField = createParticleField({ width: size.width, height: size.height });
+    lobbyParticleField = createParticleField({ width: size.width, height: size.height, count: particleCountForQuality(lobbyParticleQuality) });
   } else if (lobbyParticleField.width !== size.width || lobbyParticleField.height !== size.height) {
     resizeParticleField(lobbyParticleField, size.width, size.height);
   }
@@ -1591,7 +1634,8 @@ function renderLobbyParticleFrame() {
   const logical = logicalSizeOf(lobbyBgCanvas, lobbyParticleField.width, lobbyParticleField.height);
   const scale = canvasScaleOf(lobbyBgCanvas, logical.width);
   applyCanvasScale(ctx, scale);
-  drawParticles(ctx, lobbyParticleField);
+  // Ступень O2: курсор передаётся в отрисовку — от него тянутся нити к частицам рядом.
+  drawParticles(ctx, lobbyParticleField, lobbyPointer);
   lobbyParticleFrames += 1;
 }
 
@@ -1650,6 +1694,58 @@ function syncLobbyParticles() {
   }
 }
 
+// Ступень O2: пересборка поля под выбранную плотность (Мало / Средне / Много).
+// Seed тот же, а пресеты — префиксы одной последовательности mulberry32, поэтому уже
+// видимые звёзды остаются на местах; время мерцания и активные волны сохраняются.
+function applyLobbyParticleQuality(quality) {
+  const next = normalizeParticleQuality(quality);
+  const changed = next !== lobbyParticleQuality;
+  lobbyParticleQuality = next;
+  saveParticleQualityPref(next);
+  updateLobbyParticleButtons();
+  if (!changed || !lobbyBgCanvas) return next;
+  const size = lobbyParticleSize();
+  const prev = lobbyParticleField;
+  const time = prev ? prev.time : 0;
+  const waves = prev && Array.isArray(prev.waves) ? prev.waves : [];
+  lobbyParticleField = createParticleField({
+    width: size.width,
+    height: size.height,
+    count: particleCountForQuality(next),
+  });
+  lobbyParticleField.time = time;
+  lobbyParticleField.waves = waves;
+  if (lobbyOpen && !lobbyParticlesAllowed()) renderLobbyParticleFrame();
+  return next;
+}
+
+// Кнопка активной плотности подсвечивается (aria-pressed) в переключателе лобби.
+function updateLobbyParticleButtons() {
+  if (!lobbyParticlesSwitchEl) return;
+  for (const btn of lobbyParticlesSwitchEl.querySelectorAll('[data-quality]')) {
+    const quality = btn.dataset ? btn.dataset.quality : btn.getAttribute('data-quality');
+    btn.setAttribute('aria-pressed', quality === lobbyParticleQuality ? 'true' : 'false');
+  }
+}
+
+// Ступень O2: клик по пустому месту лобби (не по кнопке/полю/модалке) — ударная волна.
+function isLobbyBlankClick(target) {
+  if (!target || target === document.body || target === document.documentElement) return true;
+  if (target === lobbyBgCanvas) return true;
+  if (typeof target.closest !== 'function') return false;
+  return !target.closest('button, input, select, textarea, a, label, .modal, .toast');
+}
+
+// Ступень O2: радиальный импульс частиц от точки клика (ударная волна).
+function triggerLobbyWave(event) {
+  if (!lobbyOpen || !lobbyBgCanvas || !lobbyParticleField) return false;
+  if (!lobbyParticlesAllowed()) return false;
+  if (!event || !isLobbyBlankClick(event.target)) return false;
+  const point = canvasPoint(lobbyBgCanvas, event);
+  if (!point) return false;
+  return Boolean(pushParticleWave(lobbyParticleField, point.px, point.py));
+}
+
 // Курсор мыши (pointermove) — в логических px канвы; уход курсора и потеря фокуса
 // гасят притяжение, resize пересобирает буфер DPR и масштабирует поле частиц.
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
@@ -1662,6 +1758,8 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
     },
     { passive: true }
   );
+  // Ступень O2: клик по пустому месту лобби запускает ударную волну частиц.
+  window.addEventListener('pointerdown', triggerLobbyWave, { passive: true });
   window.addEventListener('blur', () => {
     lobbyPointer = null;
   });
@@ -1671,6 +1769,22 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
     if (!lobbyParticlesAllowed()) renderLobbyParticleFrame();
   });
 }
+
+// Ступень O2: переключатель плотности частиц (Мало / Средне / Много) в углу лобби.
+if (lobbyParticlesSwitchEl) {
+  lobbyParticlesSwitchEl.addEventListener('click', (event) => {
+    const btn =
+      event.target && typeof event.target.closest === 'function'
+        ? event.target.closest('[data-quality]')
+        : null;
+    if (!btn) return;
+    const quality = btn.dataset ? btn.dataset.quality : btn.getAttribute('data-quality');
+    if (!quality) return;
+    playSfx('click');
+    applyLobbyParticleQuality(quality);
+  });
+}
+updateLobbyParticleButtons();
 
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
   document.addEventListener('pointerleave', () => {
@@ -3455,6 +3569,8 @@ function renderLobby() {
   renderLobbyPalette();
   renderLobbyStats();
   refreshLobbyHint();
+  // Ступень O2: активная кнопка плотности частиц (aria-pressed) в переключателе лобби.
+  updateLobbyParticleButtons();
   // Ступень N2: список идущих партий обновляется опросом /api/stats, пока лобби открыто.
   syncLobbyPoll();
 }
@@ -4281,6 +4397,10 @@ window.tbsDebug = {
       running: lobbyParticleRafId !== null,
       frames: lobbyParticleFrames,
       count: lobbyParticleField ? lobbyParticleField.particles.length : 0,
+      // Ступень O2: плотность частиц (Мало / Средне / Много) и активные ударные волны.
+      quality: lobbyParticleQuality,
+      targetCount: particleCountForQuality(lobbyParticleQuality),
+      waves: lobbyParticleField && Array.isArray(lobbyParticleField.waves) ? lobbyParticleField.waves.length : 0,
       width: lobbyParticleField ? lobbyParticleField.width : 0,
       height: lobbyParticleField ? lobbyParticleField.height : 0,
       pointer: lobbyPointer ? { x: lobbyPointer.x, y: lobbyPointer.y } : null,
@@ -4294,6 +4414,10 @@ window.tbsDebug = {
           }
         : null,
     };
+  },
+  // Ступень O2: переключить плотность частиц фона из консоли/смоука ('low' | 'medium' | 'high').
+  setParticleQuality(quality) {
+    return applyLobbyParticleQuality(quality);
   },
   // Ступень N2: режим наблюдателя и список идущих партий (для живого смоука).
   get spectator() {

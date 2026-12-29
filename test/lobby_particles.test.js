@@ -17,7 +17,16 @@ try {
   particles = null;
 }
 
+// Ступень O2: словарь i18n нужен для проверки подписей переключателя плотности частиц.
+let i18n = null;
+try {
+  i18n = require('../public/i18n.js');
+} catch (err) {
+  i18n = null;
+}
+
 const SKIP = particles ? false : 'нужен Node 20.19+/22+ (require ES-модулей public/*.js)';
+const SKIP_I18N = i18n ? false : 'нужен Node 20.19+/22+ (require ES-модулей public/*.js)';
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
 function readPublic(name) {
@@ -241,12 +250,17 @@ describe('O1: отрисовка частиц на Canvas 2D', { skip: SKIP }, (
     const drawn = particles.drawParticles(ctx, field);
     assert.equal(drawn, 12);
 
+    // O2: у крупных частиц (radius >= HALO_RADIUS) добавляется широкий мягкий венец,
+    // поэтому кругов на кадр больше: 2 на частицу + 1 венец на каждую крупную.
+    const large = field.particles.filter((p) => p.radius >= particles.HALO_RADIUS).length;
+    const expectedArcs = 24 + large;
+
     const clear = log.find((c) => c.m === 'clearRect');
     assert.deepEqual(clear.args, [0, 0, 640, 360], 'канва очищается в логических пикселях');
     const comp = log.find((c) => c.m === 'set:globalCompositeOperation');
     assert.equal(comp.args[0], 'lighter', 'аддитивное свечение');
-    assert.equal(log.filter((c) => c.m === 'arc').length, 24, 'ореол + ядро на частицу');
-    assert.equal(log.filter((c) => c.m === 'fill').length, 24);
+    assert.equal(log.filter((c) => c.m === 'arc').length, expectedArcs, 'ореол (+ венец у крупных) + ядро на частицу');
+    assert.equal(log.filter((c) => c.m === 'fill').length, expectedArcs);
     assert.ok(log.some((c) => c.m === 'save') && log.some((c) => c.m === 'restore'), 'состояние контекста сохраняется');
     assert.ok(log.some((c) => c.m === 'beginPath'));
 
@@ -255,7 +269,7 @@ describe('O1: отрисовка частиц на Canvas 2D', { skip: SKIP }, (
       return `rgba(${r}, ${g}, ${b}, `;
     });
     const fills = log.filter((c) => c.m === 'set:fillStyle').map((c) => c.args[0]);
-    assert.equal(fills.length, 24);
+    assert.equal(fills.length, expectedArcs);
     for (const value of fills) {
       assert.ok(prefixes.some((p) => value.startsWith(p)), `цвет ${value} из палитры игры`);
       const alpha = Number(String(value).slice(0, -1).split(', ')[3]);
@@ -393,14 +407,15 @@ describe('O1: проводка цикла частиц в client.js', () => {
       /syncCanvasBuffer\(lobbyBgCanvas, size\.width, size\.height, readDevicePixelRatio\(window\), size\.width\)/,
       'буфер канвы растёт под devicePixelRatio'
     );
-    assert.match(canvasBody, /createParticleField\(\{ width: size\.width, height: size\.height \}\)/);
+    assert.match(canvasBody, /createParticleField\(\{ width: size\.width, height: size\.height, count: particleCountForQuality\(lobbyParticleQuality\) \}\)/);
     assert.match(canvasBody, /resizeParticleField\(lobbyParticleField, size\.width, size\.height\)/);
     const frameStart = client.indexOf('function renderLobbyParticleFrame(');
     const frameEnd = client.indexOf('function lobbyParticlesAllowed(');
     const frameBody = client.slice(frameStart, frameEnd);
     assert.match(frameBody, /canvasScaleOf\(lobbyBgCanvas, logical\.width\)/);
     assert.match(frameBody, /applyCanvasScale\(ctx, scale\)/);
-    assert.match(frameBody, /drawParticles\(ctx, lobbyParticleField\)/);
+    // O2: курсор передаётся в отрисовку — от него тянутся нити к частицам рядом.
+    assert.match(frameBody, /drawParticles\(ctx, lobbyParticleField, lobbyPointer\)/);
   });
 
   it('client.js: цикл идёт только в открытом лобби и на видимой вкладке, при reduce — статичный кадр', () => {
@@ -476,6 +491,468 @@ describe('O1: проводка цикла частиц в client.js', () => {
     );
     assert.match(client, /get lobbyParticles\(\)/, 'tbsDebug.lobbyParticles');
     assert.equal((client.match(/Math\.random/g) || []).length, 1, 'Math.random остался только в sessionId');
+  });
+});
+
+
+
+
+
+
+// ===========================================================================
+// Ступень O2: нити-созвездия, ореолы и шлейф, ударная волна по клику,
+// переключатель плотности частиц (Мало / Средне / Много).
+// ===========================================================================
+
+// Одна частица с заданными координатами/цветом и нулевой собственной скоростью.
+function customParticle(x, y, color, radius) {
+  return {
+    x,
+    y,
+    radius: radius || 1.2,
+    speed: 0,
+    phase: 0,
+    swirl: 0,
+    alpha: 0.5,
+    twinkle: 1,
+    color: color || '#ffe39a',
+    vx: 0,
+    vy: 0,
+    pushX: 0,
+    pushY: 0,
+  };
+}
+
+describe('O2: плотность частиц (Мало / Средне / Много)', { skip: SKIP }, () => {
+  it('пресеты 220 / 450 / 750, по умолчанию medium, ключ localStorage cm:particles', () => {
+    assert.deepEqual({ ...particles.PARTICLE_QUALITIES }, { low: 220, medium: 450, high: 750 });
+    assert.deepEqual([...particles.PARTICLE_QUALITY_ORDER], ['low', 'medium', 'high']);
+    assert.equal(particles.DEFAULT_PARTICLE_QUALITY, 'medium');
+    assert.equal(particles.PARTICLE_QUALITY_STORAGE_KEY, 'cm:particles');
+    assert.equal(particles.PARTICLE_COUNT, particles.PARTICLE_QUALITIES.medium, '450 — это «Средне»');
+    assert.equal(particles.particleCountForQuality('low'), 220);
+    assert.equal(particles.particleCountForQuality('medium'), 450);
+    assert.equal(particles.particleCountForQuality('high'), 750);
+    assert.equal(particles.normalizeParticleQuality(' HIGH '), 'high');
+    assert.equal(particles.particleCountForQuality(undefined), 450, 'по умолчанию — средняя плотность');
+    for (const garbage of ['nope', '', null, 42, {}, true]) {
+      assert.equal(particles.normalizeParticleQuality(garbage), 'medium', `мусор → medium (${String(garbage)})`);
+      assert.equal(particles.particleCountForQuality(garbage), 450);
+    }
+  });
+
+  it('createParticleField({ quality }) задаёт плотность; пресеты — префиксы одного поля', () => {
+    const low = particles.createParticleField({ width: 800, height: 600, quality: 'low' });
+    const medium = particles.createParticleField({ width: 800, height: 600, quality: 'medium' });
+    const high = particles.createParticleField({ width: 800, height: 600, quality: 'high' });
+    assert.equal(low.particles.length, 220);
+    assert.equal(medium.particles.length, 450);
+    assert.equal(high.particles.length, 750);
+    assert.deepEqual(low.waves, [], 'новое поле — без ударных волн');
+    // Первые 220/450 частиц совпадают с «Много»: смена плотности не «переставляет» звёзды.
+    assert.deepEqual(snapshot(low.particles), snapshot(high.particles.slice(0, 220)));
+    assert.deepEqual(snapshot(medium.particles), snapshot(high.particles.slice(0, 450)));
+    // Явный count важнее quality.
+    assert.equal(particles.createParticleField({ count: 5, quality: 'high' }).particles.length, 5);
+    for (const p of medium.particles) {
+      assert.equal(p.vx, 0);
+      assert.equal(p.vy, 0);
+      assert.equal(p.pushX, 0);
+      assert.equal(p.pushY, 0);
+    }
+  });
+});
+
+describe('O2: нити-созвездия (drawLinks)', { skip: SKIP }, () => {
+  it('константы нитей: 95 px между частицами, 140 px от курсора, золото/лазурь', () => {
+    assert.equal(particles.LINK_DISTANCE, 95);
+    assert.equal(particles.CURSOR_LINK_DISTANCE, 140);
+    assert.deepEqual({ ...particles.LINK_COLORS }, { gold: '#d6a43a', azure: '#8fb4ec' });
+    assert.ok(particles.LINK_MAX_ALPHA > 0 && particles.LINK_MAX_ALPHA < 1);
+    assert.ok(particles.CURSOR_LINK_MAX_ALPHA > 0 && particles.CURSOR_LINK_MAX_ALPHA <= 1);
+    assert.ok(particles.MAX_LINKS > 0 && particles.MAX_LINKS <= 1000, 'потолок нитей держит 60 FPS');
+    assert.ok(particles.MAX_LINKS_PER_PARTICLE >= 1 && particles.MAX_LINKS_PER_PARTICLE <= 3);
+    assert.equal(particles.linkColorFor('#d6a43a', '#4a7fd6'), particles.LINK_COLORS.gold, 'тёплый конец → золото');
+    assert.equal(particles.linkColorFor('#4a7fd6', '#8fb4ec'), particles.LINK_COLORS.azure, 'оба холодные → лазурь');
+    assert.equal(particles.linkColorFor({ color: '#ffe39a' }, { color: '#8fb4ec' }), particles.LINK_COLORS.gold);
+    assert.equal(particles.linkColorFor({ color: '#4a7fd6' }, { color: '#d6a43a' }), particles.LINK_COLORS.gold);
+  });
+
+  it('близкие частицы соединяются нитью, прозрачность плавно падает с расстоянием', () => {
+    const near = particles.createParticleField({ width: 600, height: 400, count: 2 });
+    near.particles[0] = customParticle(100, 100, '#ffe39a');
+    near.particles[1] = customParticle(140, 100, '#4a7fd6');
+    const log = [];
+    assert.equal(particles.drawLinks(makeCtx(log), near, null), 1);
+    assert.equal(log.filter((c) => c.m === 'stroke').length, 1, 'одна нить — один stroke');
+    assert.ok(log.some((c) => c.m === 'moveTo' && c.args[0] === 100 && c.args[1] === 100));
+    assert.ok(log.some((c) => c.m === 'lineTo' && c.args[0] === 140 && c.args[1] === 100));
+    assert.equal(log.filter((c) => c.m === 'set:lineWidth').length, 1, 'тонкая линия');
+    const styles = log.filter((c) => c.m === 'set:strokeStyle').map((c) => c.args[0]);
+    assert.equal(styles.length, 1);
+    assert.ok(styles[0].startsWith('rgba(214, 164, 58, '), 'тёплый конец → золотая нить');
+    const alphaNear = Number(styles[0].slice(0, -1).split(', ')[3]);
+    const expectedNear = (1 - 40 / particles.LINK_DISTANCE) * particles.LINK_MAX_ALPHA;
+    assert.ok(Math.abs(alphaNear - expectedNear) < 0.002, `альфа ${alphaNear} ≈ ${expectedNear}`);
+
+    const far = particles.createParticleField({ width: 600, height: 400, count: 2 });
+    far.particles[0] = customParticle(100, 100, '#ffe39a');
+    far.particles[1] = customParticle(190, 100, '#4a7fd6'); // 90 px
+    const farLog = [];
+    particles.drawLinks(makeCtx(farLog), far, null);
+    const alphaFar = Number(farLog.find((c) => c.m === 'set:strokeStyle').args[0].slice(0, -1).split(', ')[3]);
+    assert.ok(alphaFar < alphaNear, 'дальше — прозрачнее');
+
+    const tooFar = particles.createParticleField({ width: 600, height: 400, count: 2 });
+    tooFar.particles[0] = customParticle(100, 100, '#ffe39a');
+    tooFar.particles[1] = customParticle(196, 100, '#4a7fd6'); // 96 px > 95
+    const tooFarLog = [];
+    assert.equal(particles.drawLinks(makeCtx(tooFarLog), tooFar, null), 0, 'дальше 95 px — нити нет');
+    assert.equal(tooFarLog.filter((c) => c.m === 'stroke').length, 0);
+  });
+});
+
+describe('O2: нити от курсора и потолок нитей', { skip: SKIP }, () => {
+  it('курсор соединяется нитями с частицами рядом (< 140 px) и не дальше', () => {
+    const field = particles.createParticleField({ width: 600, height: 400, count: 1 });
+    field.particles[0] = customParticle(200, 100, '#4a7fd6');
+    const nearLog = [];
+    assert.equal(particles.drawLinks(makeCtx(nearLog), field, { x: 260, y: 100 }), 1);
+    const style = nearLog.find((c) => c.m === 'set:strokeStyle').args[0];
+    assert.ok(style.startsWith('rgba(143, 180, 236, '), 'холодная частица → лазурная нить');
+    const expected = (1 - 60 / particles.CURSOR_LINK_DISTANCE) * particles.CURSOR_LINK_MAX_ALPHA;
+    const alpha = Number(style.slice(0, -1).split(', ')[3]);
+    assert.ok(Math.abs(alpha - expected) < 0.002, `альфа нити курсора ${alpha} ≈ ${expected}`);
+    assert.ok(nearLog.some((c) => c.m === 'moveTo' && c.args[0] === 260 && c.args[1] === 100), 'нить идёт от курсора');
+
+    const farLog = [];
+    assert.equal(particles.drawLinks(makeCtx(farLog), field, { x: 360, y: 100 }), 0, '160 px > 140');
+    assert.equal(farLog.filter((c) => c.m === 'stroke').length, 0);
+
+    const noPointer = [];
+    assert.equal(particles.drawLinks(makeCtx(noPointer), field, null), 0);
+    const garbagePointer = [];
+    assert.equal(particles.drawLinks(makeCtx(garbagePointer), field, { x: 'a', y: null }), 0);
+  });
+
+  it('потолок нитей держит кадр: на плотном поле не больше MAX_LINKS (+ нити курсора)', () => {
+    const field = particles.createParticleField({ seed: 7, width: 640, height: 360, quality: 'high' });
+    const log = [];
+    const links = particles.drawLinks(makeCtx(log), field, null);
+    assert.ok(links > 0, 'нити на плотном поле есть');
+    assert.ok(links <= particles.MAX_LINKS, `нитей ${links} ≤ ${particles.MAX_LINKS}`);
+    assert.equal(log.filter((c) => c.m === 'stroke').length, links);
+    const cursorLog = [];
+    const withCursor = particles.drawLinks(makeCtx(cursorLog), field, { x: 320, y: 180 });
+    assert.ok(withCursor - links <= particles.MAX_CURSOR_LINKS, 'нити курсора ограничены отдельным потолком');
+    assert.equal(cursorLog.filter((c) => c.m === 'stroke').length, withCursor);
+    assert.equal(particles.drawLinks(null, field, null), 0);
+    assert.equal(particles.drawLinks(makeCtx([]), null, null), 0);
+    assert.equal(particles.drawLinks(makeCtx([]), { width: 10, height: 10, particles: [] }, null), 0);
+  });
+});
+
+
+describe('O2: мягкие ореолы и шлейф по вектору скорости', { skip: SKIP }, () => {
+  it('крупная частица получает широкий венец и след по скорости, мелкая — только ореол и ядро', () => {
+    const field = particles.createParticleField({ width: 400, height: 300, count: 1 });
+    field.particles[0] = customParticle(200, 150, '#ffe39a', 2.4);
+    field.particles[0].alpha = 0.6;
+    field.particles[0].vx = 60; // движение вправо → след тянется влево
+    const log = [];
+    particles.drawParticles(makeCtx(log), field);
+    const arcs = log.filter((c) => c.m === 'arc');
+    assert.equal(arcs.length, 3, 'широкий венец + ореол + ядро');
+    assert.ok(Math.abs(arcs[0].args[2] - 2.4 * particles.HALO_SCALE) < 1e-9, 'венец × HALO_SCALE');
+    assert.ok(Math.abs(arcs[1].args[2] - 2.4 * 3.2) < 1e-9, 'обычный ореол × 3.2');
+    assert.ok(Math.abs(arcs[2].args[2] - 2.4) < 1e-9, 'ядро');
+    const trail = log.find((c) => c.m === 'stroke');
+    assert.ok(trail, 'шлейф нарисован');
+    const line = log.find((c) => c.m === 'lineTo');
+    assert.ok(line.args[0] < 200, `след позади частицы (${line.args[0]})`);
+    assert.ok(Math.abs(line.args[1] - 150) < 1e-9, 'след идёт по оси движения');
+    const length = 200 - line.args[0];
+    const expectedLength = Math.min(particles.TRAIL_MAX_LENGTH, 60 * particles.TRAIL_SECONDS);
+    assert.ok(Math.abs(length - expectedLength) < 1e-6, `длина следа ${length} ≈ ${expectedLength}`);
+    assert.ok(log.some((c) => c.m === 'set:lineCap' && c.args[0] === 'round'), 'скруглённый след');
+    assert.ok(particles.TRAIL_SECONDS > 0 && particles.TRAIL_SECONDS <= 0.2, 'след короткий');
+    assert.ok(particles.HALO_RADIUS > 1 && particles.HALO_SCALE > 3.2);
+
+    const small = particles.createParticleField({ width: 400, height: 300, count: 1 });
+    small.particles[0] = customParticle(100, 100, '#4a7fd6', 1.0);
+    const smallLog = [];
+    particles.drawParticles(makeCtx(smallLog), small);
+    assert.equal(smallLog.filter((c) => c.m === 'arc').length, 2, 'мелкая — ореол + ядро');
+    assert.equal(smallLog.filter((c) => c.m === 'stroke').length, 0, 'медленная/мелкая — без следа');
+  });
+
+  it('stepParticles записывает вектор скорости, пригодный для шлейфа', () => {
+    const field = particles.createParticleField({ seed: 12, width: 320, height: 200, count: 3 });
+    for (const p of field.particles) assert.equal(p.vx, 0);
+    particles.stepParticles(field, 16, null);
+    for (const p of field.particles) {
+      assert.ok(Number.isFinite(p.vx) && Number.isFinite(p.vy), 'скорость записана');
+    }
+    assert.ok(
+      field.particles.some((p) => Math.hypot(p.vx, p.vy) > 0.5),
+      'хотя бы одна частица движется по полю течения'
+    );
+  });
+});
+
+
+describe('O2: ударная волна по клику (pushParticleWave)', { skip: SKIP }, () => {
+  it('pushParticleWave создаёт волну, не принимает мусор; активных волн не больше MAX_WAVES', () => {
+    const field = particles.createParticleField({ seed: 3, width: 400, height: 400, count: 1 });
+    assert.deepEqual(field.waves, []);
+    const wave = particles.pushParticleWave(field, 120, 80);
+    assert.ok(wave && field.waves.length === 1);
+    assert.equal(wave.x, 120);
+    assert.equal(wave.y, 80);
+    assert.equal(wave.age, 0);
+    assert.equal(wave.life, particles.WAVE_LIFE);
+    assert.equal(wave.radius, particles.WAVE_RADIUS);
+    assert.equal(wave.band, particles.WAVE_BAND);
+    assert.equal(wave.strength, particles.WAVE_PUSH);
+    assert.equal(particles.pushParticleWave(field, NaN, 80), null);
+    assert.equal(particles.pushParticleWave(field, 10, 'x'), null);
+    assert.equal(particles.pushParticleWave(null, 1, 1), null);
+    assert.equal(particles.pushParticleWave({}, 1, 1), null);
+    for (let i = 0; i < particles.MAX_WAVES + 4; i++) particles.pushParticleWave(field, i, i);
+    assert.equal(field.waves.length, particles.MAX_WAVES, 'старые волны вытесняются');
+    assert.ok(particles.MAX_WAVES > 0 && particles.MAX_WAVES <= 10);
+    assert.ok(particles.WAVE_LIFE > 0 && particles.WAVE_LIFE <= 2, 'волна короткая');
+    assert.ok(particles.WAVE_PUSH > 0 && particles.WAVE_RADIUS > 0);
+  });
+
+  it('частицу на фронте волны толкает радиально от точки клика, далёкую — нет', () => {
+    const field = particles.createParticleField({ seed: 9, width: 1200, height: 400, count: 2 });
+    field.particles[0] = customParticle(300, 200, '#ffe39a', 1); // 200 px от клика — фронт дойдёт
+    field.particles[1] = customParticle(1000, 200, '#4a7fd6', 1); // 800 px — вне радиуса волны
+    particles.pushParticleWave(field, 100, 200);
+    let pushed = false;
+    for (let i = 0; i < 40; i++) {
+      const before = field.particles[0].x;
+      particles.stepParticles(field, 16, null);
+      if (field.particles[0].pushX > 1) pushed = true;
+      assert.ok(field.particles[0].x >= before - 1e-9, 'импульс толкает от клика (вправо)');
+    }
+    assert.ok(pushed, 'фронт волны дошёл до частицы');
+    assert.ok(field.particles[0].x > 300, 'частица сдвинулась от точки клика');
+    assert.ok(Math.abs(field.particles[1].x - 1000) < 1e-9, 'далёкая частица не тронута');
+    assert.ok(Math.abs(field.particles[1].pushX) < 1e-9);
+  });
+
+  it('волна стареет, гаснет и удаляется по истечении WAVE_LIFE; движение детерминировано', () => {
+    const a = particles.createParticleField({ seed: 21, width: 500, height: 400, count: 24 });
+    const b = particles.createParticleField({ seed: 21, width: 500, height: 400, count: 24 });
+    particles.pushParticleWave(a, 250, 200);
+    particles.pushParticleWave(b, 250, 200);
+    for (let i = 0; i < 10; i++) {
+      particles.stepParticles(a, 16, null);
+      particles.stepParticles(b, 16, null);
+    }
+    assert.deepEqual(snapshot(a), snapshot(b), 'волна не вносит случайности');
+    assert.equal(a.waves.length, 1);
+    assert.ok(Math.abs(a.waves[0].age - 0.16) < 1e-9, 'волна стареет вместе с полем');
+    const steps = Math.ceil(particles.WAVE_LIFE / 0.016) + 2;
+    for (let i = 0; i < steps; i++) particles.stepParticles(a, 16, null);
+    assert.equal(a.waves.length, 0, 'истёкшая волна удалена');
+  });
+});
+
+describe('O2: отрисовка ударной волны', { skip: SKIP }, () => {
+  it('кольцо волны рисуется и гаснет к концу жизни (drawWaves)', () => {
+    const field = particles.createParticleField({ width: 400, height: 300, count: 0 });
+    particles.pushParticleWave(field, 200, 150);
+    const log = [];
+    assert.equal(particles.drawWaves(makeCtx(log), field), 1);
+    assert.equal(log.filter((c) => c.m === 'arc').length, 1, 'кольцо нарисовано');
+    assert.equal(log.filter((c) => c.m === 'stroke').length, 1);
+    const alphaOf = (entries) =>
+      Number(entries.find((c) => c.m === 'set:strokeStyle').args[0].slice(0, -1).split(', ')[3]);
+    const first = alphaOf(log);
+    field.waves[0].age = field.waves[0].life * 0.5;
+    const midLog = [];
+    particles.drawWaves(makeCtx(midLog), field);
+    assert.ok(alphaOf(midLog) < first, 'к середине жизни кольцо тусклее');
+    field.waves[0].age = field.waves[0].life + 0.1;
+    const deadLog = [];
+    assert.equal(particles.drawWaves(makeCtx(deadLog), field), 0, 'истёкшая волна не рисуется');
+    assert.equal(deadLog.filter((c) => c.m === 'stroke').length, 0);
+    assert.equal(particles.drawWaves(null, field), 0);
+    assert.equal(particles.drawWaves(makeCtx([]), null), 0);
+  });
+
+  it('drawParticles передаёт курсор в нити и рисует кольцо волны под частицами', () => {
+    const field = particles.createParticleField({ width: 500, height: 400, count: 1 });
+    field.particles[0] = customParticle(150, 100, '#ffe39a', 1);
+    const withCursor = [];
+    particles.drawParticles(makeCtx(withCursor), field, { x: 190, y: 100 });
+    assert.equal(withCursor.filter((c) => c.m === 'stroke').length, 1, 'нить от курсора');
+    const without = [];
+    particles.drawParticles(makeCtx(without), field);
+    assert.equal(without.filter((c) => c.m === 'stroke').length, 0, 'без курсора нитей нет');
+
+    const ringed = [];
+    particles.pushParticleWave(field, 200, 150);
+    particles.drawParticles(makeCtx(ringed), field);
+    const strokeAt = ringed.findIndex((c) => c.m === 'stroke');
+    const fillAt = ringed.findIndex((c) => c.m === 'fill');
+    assert.ok(strokeAt >= 0 && fillAt > strokeAt, 'кольцо волны рисуется до частиц');
+  });
+
+  it('волна, движение и отрисовка не вызывают Math.random', () => {
+    const realRandom = Math.random;
+    Math.random = () => {
+      throw new Error('Math.random не должен вызываться в частицах лобби');
+    };
+    try {
+      const field = particles.createParticleField({ seed: 5, width: 320, height: 200, quality: 'low' });
+      particles.pushParticleWave(field, 160, 100);
+      for (let i = 0; i < 30; i++) particles.stepParticles(field, 16, { x: 100, y: 100 });
+      particles.drawParticles(makeCtx([]), field, { x: 120, y: 90 });
+      particles.drawLinks(makeCtx([]), field, { x: 120, y: 90 });
+      particles.drawWaves(makeCtx([]), field);
+      particles.resizeParticleField(field, 640, 400);
+    } finally {
+      Math.random = realRandom;
+    }
+  });
+});
+
+describe('O2: интеграция в лобби (переключатель плотности и импульс по клику)', () => {
+  it('index.html: переключатель #lobby-particles-switch в начале #lobby (Мало / Средне / Много)', () => {
+    const html = readPublic('index.html');
+    const lobbyAt = html.indexOf('id="lobby"');
+    const formAt = html.indexOf('id="lobby-form"');
+    assert.ok(lobbyAt >= 0 && formAt > lobbyAt, '#lobby-form идёт после заголовка лобби');
+    const head = html.slice(lobbyAt, formAt);
+    assert.ok(head.includes('id="lobby-particles-switch"'), 'переключатель в шапке лобби');
+    assert.match(html, /id="lobby-particles-switch"[^>]*role="group"[^>]*aria-label="Плотность частиц фона"/);
+    for (const id of ['lobby-particles-low', 'lobby-particles-medium', 'lobby-particles-high']) {
+      assert.ok(html.includes(`id="${id}"`), `есть #${id}`);
+    }
+    assert.match(html, /id="lobby-particles-low"[^>]*data-quality="low"[^>]*aria-pressed="false"[^>]*data-i18n="lobby\.particlesLow"[^>]*>Мало</);
+    assert.match(html, /id="lobby-particles-medium"[^>]*data-quality="medium"[^>]*aria-pressed="true"[^>]*data-i18n="lobby\.particlesMedium"[^>]*>Средне</);
+    assert.match(html, /id="lobby-particles-high"[^>]*data-quality="high"[^>]*aria-pressed="false"[^>]*data-i18n="lobby\.particlesHigh"[^>]*>Много</);
+    const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+    assert.equal(new Set(ids).size, ids.length, 'id в index.html не дублируются');
+  });
+
+  it('style.css: переключатель в углу панели лобби (absolute, top/right) и активная кнопка', () => {
+    const css = readPublic('style.css');
+    assert.match(css, /Ступень O2:[\s\S]*?\.lobby-particles-switch \{[^}]*\}/, 'блок O2 с переключателем');
+    const block = css.slice(css.indexOf('.lobby-particles-switch {'));
+    const body = block.slice(0, block.indexOf('}'));
+    assert.match(body, /position: absolute;/);
+    assert.match(body, /top: \d+px;/);
+    assert.match(body, /right: \d+px;/);
+    assert.match(body, /border-radius: 999px;/);
+    assert.match(css, /\.lobby-panel \{\s*position: relative;\s*\}/, 'панель лобби — точка отсчёта');
+    assert.match(css, /\.lobby-particles-btn \{/);
+    assert.match(css, /\.lobby-particles-btn\[aria-pressed="true"\] \{/);
+    assert.match(css, /\.lobby-particles-label \{/);
+  });
+
+  it('client.js: пресеты, localStorage cm:particles, пересборка поля и актуальные кнопки', () => {
+    const client = readPublic('client.js');
+    for (const name of [
+      'pushParticleWave',
+      'normalizeParticleQuality',
+      'particleCountForQuality',
+      'PARTICLE_QUALITY_STORAGE_KEY',
+      'DEFAULT_PARTICLE_QUALITY',
+    ]) {
+      assert.match(client, new RegExp(`\\b${name}[,\\s]`), `импорт ${name}`);
+    }
+    assert.match(client, /getElementById\('lobby-particles-switch'\)/);
+    assert.match(client, /function readParticleQualityPref\(/);
+    assert.match(client, /function saveParticleQualityPref\(/);
+    assert.match(client, /window\.localStorage\.getItem\(PARTICLE_QUALITY_STORAGE_KEY\)/);
+    assert.match(client, /window\.localStorage\.setItem\(PARTICLE_QUALITY_STORAGE_KEY, quality\)/);
+    assert.match(client, /let lobbyParticleQuality = readParticleQualityPref\(\);/);
+    assert.match(client, /function applyLobbyParticleQuality\(/);
+    assert.match(client, /function updateLobbyParticleButtons\(/);
+    assert.match(
+      client,
+      /createParticleField\(\{\s*width: size\.width,\s*height: size\.height,\s*count: particleCountForQuality\(next\),\s*\}\)/,
+      'поле пересобирается под выбранную плотность'
+    );
+    assert.match(client, /lobbyParticleField\.time = time;/, 'время мерцания сохраняется');
+    assert.match(client, /lobbyParticleField\.waves = waves;/, 'активные волны сохраняются');
+    assert.match(client, /btn\.setAttribute\('aria-pressed', quality === lobbyParticleQuality \? 'true' : 'false'\)/);
+    assert.match(client, /setTextById\('lobby-particles-low', 'lobby\.particlesLow'\)/);
+    assert.match(client, /setTextById\('lobby-particles-medium', 'lobby\.particlesMedium'\)/);
+    assert.match(client, /setTextById\('lobby-particles-high', 'lobby\.particlesHigh'\)/);
+    assert.match(client, /setAttrById\('lobby-particles-switch'|particlesSwitch\.setAttribute\('aria-label', t\('lobby\.particlesAria'\)\)/);
+    assert.match(client, /quality: lobbyParticleQuality,/, 'tbsDebug.lobbyParticles.quality');
+    assert.match(client, /targetCount: particleCountForQuality\(lobbyParticleQuality\),/);
+    assert.match(client, /setParticleQuality\(quality\) \{/, 'tbsDebug.setParticleQuality');
+  });
+});
+
+describe('O2: клик по пустому месту (pointerdown) и переключатель в client.js', () => {
+  it('client.js: pointerdown → ударная волна только по пустому месту открытого лобби', () => {
+    const client = readPublic('client.js');
+    assert.match(client, /function isLobbyBlankClick\(/);
+    assert.match(client, /function triggerLobbyWave\(/);
+    assert.match(client, /window\.addEventListener\('pointerdown', triggerLobbyWave, \{ passive: true \}\)/);
+    const waveStart = client.indexOf('function triggerLobbyWave(');
+    const waveEnd = client.indexOf('// Курсор мыши (pointermove)');
+    const waveBody = client.slice(waveStart, waveEnd);
+    assert.match(waveBody, /lobbyParticlesAllowed\(\)/, 'волна только в активном лобби');
+    assert.match(waveBody, /isLobbyBlankClick\(event\.target\)/, 'только клик по пустому месту');
+    assert.match(waveBody, /pushParticleWave\(lobbyParticleField, point\.px, point\.py\)/);
+    assert.match(
+      client,
+      /return !target\.closest\('button, input, select, textarea, a, label, \.modal, \.toast'\);/,
+      'кнопки/поля/модалки не запускают волну'
+    );
+    assert.match(client, /drawParticles\(ctx, lobbyParticleField, lobbyPointer\)/, 'курсор уходит в нити');
+    assert.equal((client.match(/Math\.random/g) || []).length, 1, 'Math.random остался только в sessionId');
+  });
+
+  it('client.js: клик по кнопке переключателя меняет плотность и сохраняет выбор', () => {
+    const client = readPublic('client.js');
+    assert.match(
+      client,
+      /if \(lobbyParticlesSwitchEl\) \{\s*lobbyParticlesSwitchEl\.addEventListener\('click', \(event\) => \{[\s\S]*?closest\('\[data-quality\]'\)[\s\S]*?applyLobbyParticleQuality\(quality\);[\s\S]*?\}\);\s*\}/,
+      'клик по кнопке переключателя меняет плотность'
+    );
+    assert.match(client, /const quality = btn\.dataset \? btn\.dataset\.quality : btn\.getAttribute\('data-quality'\)/);
+    // Актуальная кнопка обновляется при открытии лобби и при смене плотности.
+    assert.match(client, /function renderLobby\(\) \{[\s\S]*?updateLobbyParticleButtons\(\);[\s\S]*?\n\}/);
+    const applyStart = client.indexOf('function applyLobbyParticleQuality(');
+    const applyEnd = client.indexOf('function updateLobbyParticleButtons(');
+    const applyBody = client.slice(applyStart, applyEnd);
+    assert.match(applyBody, /saveParticleQualityPref\(next\)/);
+    assert.match(applyBody, /updateLobbyParticleButtons\(\)/);
+  });
+});
+
+describe('O2: локализация переключателя плотности (RU / EN)', { skip: SKIP_I18N }, () => {
+  it('i18n.js: ключи плотности частиц есть в ru и en, наборы ключей совпадают', () => {
+    const keys = [
+      'lobby.particlesLabel',
+      'lobby.particlesAria',
+      'lobby.particlesLow',
+      'lobby.particlesMedium',
+      'lobby.particlesHigh',
+    ];
+    const ru = ['Частицы', 'Плотность частиц фона', 'Мало', 'Средне', 'Много'];
+    const en = ['Particles', 'Background particle density', 'Low', 'Medium', 'High'];
+    keys.forEach((key, i) => {
+      assert.equal(i18n.t(key, {}, 'ru'), ru[i], `ru: ${key}`);
+      assert.equal(i18n.t(key, {}, 'en'), en[i], `en: ${key}`);
+    });
+    const ruKeys = Object.keys(i18n.DICTIONARIES.ru).sort();
+    const enKeys = Object.keys(i18n.DICTIONARIES.en).sort();
+    assert.deepEqual(enKeys, ruKeys, 'наборы ключей ru и en совпадают');
+    for (const key of keys) {
+      assert.ok(ruKeys.includes(key), `ru: есть ключ ${key}`);
+      assert.ok(enKeys.includes(key), `en: есть ключ ${key}`);
+    }
   });
 });
 

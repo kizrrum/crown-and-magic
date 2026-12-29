@@ -35,6 +35,13 @@
 
     <section id="lobby" class="panel lobby-panel" aria-label="Лобби">
       <h2>Crown &amp; Magic — лобби</h2>
+      <!-- Ступень O2: компактный переключатель плотности частиц фона (Мало / Средне / Много; выбор в localStorage cm:particles) -->
+      <div id="lobby-particles-switch" class="lobby-particles-switch" role="group" aria-label="Плотность частиц фона">
+        <span class="lobby-particles-label" data-i18n="lobby.particlesLabel">Частицы</span>
+        <button id="lobby-particles-low" class="lobby-particles-btn" type="button" data-quality="low" aria-pressed="false" data-i18n="lobby.particlesLow">Мало</button>
+        <button id="lobby-particles-medium" class="lobby-particles-btn" type="button" data-quality="medium" aria-pressed="true" data-i18n="lobby.particlesMedium">Средне</button>
+        <button id="lobby-particles-high" class="lobby-particles-btn" type="button" data-quality="high" aria-pressed="false" data-i18n="lobby.particlesHigh">Много</button>
+      </div>
       <div id="lobby-form" class="lobby-row">
         <label class="lobby-label" for="lobby-room-code">Код комнаты</label>
         <input id="lobby-room-code" class="lobby-input" type="text" maxlength="24" placeholder="например cm-4821" autocomplete="off" spellcheck="false" />

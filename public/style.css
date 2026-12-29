@@ -1831,3 +1831,79 @@ main {
   z-index: 1;
 }
 
+/* ---------------------------------------------------------------------------
+   Ступень O2: переключатель плотности частиц фона лобби (Мало / Средне / Много)
+   --------------------------------------------------------------------------- */
+
+/* Панель лобби — точка отсчёта для переключателя в её правом верхнем углу. */
+.lobby-panel {
+  position: relative;
+}
+
+/* Заголовок не залезает под переключатель. */
+.lobby-panel > h2 {
+  padding-right: 190px;
+}
+
+.lobby-particles-switch {
+  position: absolute;
+  top: 6px;
+  right: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px 2px 8px;
+  font-size: 11px;
+  line-height: 1.2;
+  color: #a9b39b;
+  background: rgba(27, 31, 26, 0.85);
+  border: 1px solid #3d4436;
+  border-radius: 999px;
+}
+
+.lobby-particles-label {
+  margin-right: 2px;
+  font-size: 11px;
+  color: #a9b39b;
+}
+
+.lobby-particles-btn {
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #c9d3b8;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 0.12s, color 0.12s;
+}
+
+.lobby-particles-btn:hover {
+  background: #343b30;
+  color: #e8e4d8;
+}
+
+.lobby-particles-btn[aria-pressed="true"] {
+  color: #1b1f1a;
+  background: #ffd866;
+  border-color: #b8942f;
+}
+
+.lobby-particles-btn:focus-visible {
+  outline: 2px solid #ffd866;
+  outline-offset: 2px;
+}
+
+/* На узких экранах переключатель встаёт строкой под заголовком. */
+@media (max-width: 560px) {
+  .lobby-panel > h2 {
+    padding-right: 0;
+  }
+
+  .lobby-particles-switch {
+    position: static;
+    align-self: flex-start;
+  }
+}
+
