@@ -57,3 +57,5 @@ npm start
 ---
 
 Технический лог ступеней, схемы протокола и детали архитектуры — в [ARCHITECTURE.md](ARCHITECTURE.md).
+
+<sub>Исходники: [github.com/kizrrum/crown-and-magic](https://github.com/kizrrum/crown-and-magic) · Авторы: kizrrum и ИИ-агент Cline</sub>
