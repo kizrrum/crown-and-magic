@@ -66,7 +66,6 @@ function recordGameOver(room) {
   return true;
 }
 
-// Статика: /public
 // Тихий фильтр битых URI интернет-сканеров (/%E0%A4%A, /%zz, /%): express.static
 // работает с fallthrough и превращает ошибку 400 из send в обычную 404-страницу,
 // поэтому некорректный процентный путь отсекаем до статики — молча отвечаем 400.
@@ -80,6 +79,7 @@ app.use((req, res, next) => {
   next();
 });
 
+// Статика: /public
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
 // Тихий фильтр битых HTTP-запросов интернет-сканеров: некорректный URI
