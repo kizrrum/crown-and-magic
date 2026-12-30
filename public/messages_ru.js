@@ -95,6 +95,7 @@ export const ACTION_PHRASES = Object.freeze({
   recruit_cavalry: 'Нанята кавалерия',
   recruit_mage: 'Нанят маг',
   choose_chest_reward: 'Выбрана награда за сундук',
+  choose_skill: 'Выбран навык',
   choose_color: 'Выбран цвет знамени',
   move_hero: 'Герой идёт',
   move: 'Отряд идёт',

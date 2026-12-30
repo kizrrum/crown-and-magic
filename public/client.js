@@ -198,8 +198,11 @@ const mapPanel = document.getElementById('map-panel');
 // H2: панель выбора награды открытого сундука
 const rewardPanelEl = document.getElementById('reward-panel');
 const rewardTextEl = document.getElementById('reward-text');
+const rewardControlsEl = document.querySelector('.reward-controls');
 const rewardGoldBtn = document.getElementById('reward-gold');
 const rewardLevelBtn = document.getElementById('reward-level');
+// S1: карточки выбора навыка при повышении уровня
+const rewardSkillsEl = document.getElementById('reward-skills');
 const battlePanel = document.getElementById('battle-panel');
 const mapCanvas = document.getElementById('map-canvas');
 const battleCanvas = document.getElementById('battle-canvas');
@@ -237,6 +240,12 @@ const heroXpFillEl = document.getElementById('hero-xp-fill');
 const heroXpTextEl = document.getElementById('hero-xp-text');
 const heroArmyEl = document.getElementById('hero-army');
 const heroArtifactsEl = document.querySelector('[data-hero-artifacts]');
+// S1: изученные навыки героя и их ступени
+const heroSkillsEl = document.getElementById('hero-skills');
+const heroSkillsTitleEl = heroSkillsEl
+  ? heroSkillsEl.querySelector('.hero-skills-title')
+  : null;
+const heroSkillsListEl = document.getElementById('hero-skills-list');
 const heroArmyTotalEl = document.getElementById('hero-army-total');
 const minimapCanvas = document.getElementById('minimap-canvas');
 
@@ -440,6 +449,7 @@ function applyStaticLanguage() {
   setPrefixByChildId('hero-level-bonus', 'hero.bonus');
   setTextById('hero-xp-label', 'hero.xp');
   setAttrById('hero-xp-bar', 'aria-label', 'hero.xpAria');
+  setAttrById('hero-skills', 'aria-label', 'hero.skillsAria');
   const heroBarLabels = document.querySelectorAll('#hero-panel .hero-vitals .stat-bar-label');
   if (heroBarLabels[0]) heroBarLabels[0].textContent = t('hero.hp');
   if (heroBarLabels[1]) heroBarLabels[1].textContent = t('hero.mana');
@@ -2528,7 +2538,63 @@ function renderRewardPanel() {
   if (!rewardPanelEl) return;
   const view = getRewardView(state, myPlayerId);
   rewardPanelEl.style.display = view.visible ? '' : 'none';
-  if (!view.visible) return;
+  if (!view.visible) {
+    if (rewardControlsEl) rewardControlsEl.style.display = '';
+    if (rewardSkillsEl) {
+      rewardSkillsEl.hidden = true;
+      rewardSkillsEl.textContent = '';
+    }
+    return;
+  }
+
+  // S1: новый уровень — две карточки навыков вместо кнопок сундука.
+  if (view.kind === 'level_up') {
+    if (rewardTextEl) rewardTextEl.textContent = view.prompt;
+    if (rewardControlsEl) rewardControlsEl.style.display = 'none';
+    if (rewardSkillsEl) {
+      rewardSkillsEl.hidden = false;
+      rewardSkillsEl.textContent = '';
+      for (const skill of view.skills) {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'reward-skill-card';
+        card.dataset.skill = skill.id;
+        card.setAttribute(
+          'aria-label',
+          `${skill.label}: ${skill.rankText}. ${skill.effect}${
+            skill.extra ? ` ${skill.extra}` : ''
+          }`
+        );
+        const name = document.createElement('span');
+        name.className = 'reward-skill-name';
+        name.textContent = skill.label;
+        const rank = document.createElement('span');
+        rank.className = 'reward-skill-rank';
+        rank.textContent = skill.rankText;
+        const effect = document.createElement('span');
+        effect.className = 'reward-skill-effect';
+        effect.textContent = skill.effect;
+        card.appendChild(name);
+        card.appendChild(rank);
+        card.appendChild(effect);
+        if (skill.extra) {
+          const extra = document.createElement('span');
+          extra.className = 'reward-skill-extra';
+          extra.textContent = skill.extra;
+          card.appendChild(extra);
+        }
+        card.addEventListener('click', () => chooseSkill(skill.id));
+        rewardSkillsEl.appendChild(card);
+      }
+    }
+    return;
+  }
+
+  if (rewardControlsEl) rewardControlsEl.style.display = '';
+  if (rewardSkillsEl) {
+    rewardSkillsEl.hidden = true;
+    rewardSkillsEl.textContent = '';
+  }
   if (rewardTextEl) rewardTextEl.textContent = t('reward.prompt');
   if (rewardGoldBtn) rewardGoldBtn.textContent = view.goldText;
   if (rewardLevelBtn) rewardLevelBtn.textContent = view.levelText;
@@ -2569,8 +2635,10 @@ function renderHeroPanel(fx = null) {
     view.xpNext,
     view.hp,
     view.mana,
+    view.manaMax,
     view.armyInBattle,
     artifactView.map((artifact) => artifact.id),
+    view.skills.map((skill) => [skill.id, skill.rank]),
     view.army.map((stack) => [
       stack.type,
       stack.count,
@@ -2631,15 +2699,36 @@ function renderHeroPanel(fx = null) {
         }
       }
     }
+    // S1: изученные навыки и их ступени
+    if (heroSkillsEl && heroSkillsListEl) {
+      if (heroSkillsTitleEl) heroSkillsTitleEl.textContent = t('hero.skills');
+      heroSkillsListEl.textContent = '';
+      heroSkillsEl.hidden = view.skills.length === 0;
+      for (const skill of view.skills) {
+        const badge = document.createElement('span');
+        badge.className = 'hero-skill-badge';
+        badge.dataset.skill = skill.id;
+        badge.dataset.rank = String(skill.rank);
+        const label = document.createElement('span');
+        label.className = 'hero-skill-badge-name';
+        label.textContent = skill.label;
+        const rank = document.createElement('span');
+        rank.className = 'hero-skill-badge-rank';
+        rank.textContent = skill.rankLabel;
+        badge.appendChild(label);
+        badge.appendChild(rank);
+        heroSkillsListEl.appendChild(badge);
+      }
+    }
     if (heroArmyTotalEl) heroArmyTotalEl.textContent = view.ready ? t('hero.total', { total: view.total }) : '';
-    // Ступень G3: полоски HP и маны героя
+    // Ступень G3: полоски HP и маны героя (S1: максимум маны с учётом Мудрости)
     paintStatBar(heroHpFillEl, heroHpBarEl, heroHpTextEl, view.hpBar, HERO_MAX_HP_HINT);
     paintStatBar(
       heroManaFillEl,
       heroManaBarEl,
       heroManaTextEl,
       view.manaBar,
-      HERO_MAX_MANA_HINT,
+      view.manaMax || HERO_MAX_MANA_HINT,
       'stat-bar-fill--mana'
     );
 
@@ -3073,6 +3162,15 @@ function chooseChestReward(reward) {
   if (!canChooseReward()) return;
   playSfx('click');
   socket.emit('action', { roomId, action: { type: 'choose_chest_reward', reward } });
+}
+
+// S1: выбор навыка при повышении уровня → action { type: 'choose_skill', skill }
+function chooseSkill(skill) {
+  if (!canChooseReward()) return;
+  const reward = state && state.pendingReward;
+  if (!reward || reward.type !== 'level_up') return;
+  playSfx('click');
+  socket.emit('action', { roomId, action: { type: 'choose_skill', skill } });
 }
 
 if (rewardGoldBtn) {

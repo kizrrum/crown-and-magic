@@ -102,6 +102,8 @@
           <button id="reward-gold" type="button">Золото (+300)</button>
           <button id="reward-level" type="button">Опыт (+1 уровень)</button>
         </div>
+        <!-- S1: карточки выбора навыка при уровне (заполняются client.js) -->
+        <div id="reward-skills" class="reward-skills" hidden></div>
       </div>
     </section>
 
@@ -193,6 +195,11 @@
           <div id="hero-army" class="hero-army"><div class="army-empty">—</div></div>
           <!-- M2: полученные артефакты (без нового id, чтобы не менять контракт id) -->
           <div class="hero-artifacts" data-hero-artifacts hidden></div>
+          <!-- S1: изученные навыки героя и их ступени -->
+          <div id="hero-skills" class="hero-skills" role="group" aria-label="Навыки героя" hidden>
+            <div class="hero-skills-title">Навыки</div>
+            <div id="hero-skills-list" class="hero-skills-list"></div>
+          </div>
         </div>
         <div class="minimap-box">
           <canvas id="minimap-canvas" class="minimap-canvas" width="192" height="144" aria-label="Миникарта 24×18"></canvas>

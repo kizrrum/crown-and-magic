@@ -333,7 +333,11 @@ describe('H2: choose_chest_reward — золото (+300) и уровень (+1)
     assert.equal(res.state.players[0].hero.level, 2);
     assert.equal(res.state.players[0].gold, 500);
     assert.equal(res.state.players[1].hero.level, 1, 'уровень соперника не тронут');
-    assert.equal(res.state.pendingReward, null);
+    // S1: новый уровень открывает выбор навыка.
+    assert.equal(res.state.pendingReward.type, 'level_up');
+    assert.equal(res.state.pendingReward.playerId, 'p1');
+    assert.deepEqual(res.state.pendingReward.options, ['logistics', 'wisdom']);
+    assert.equal(res.state.pendingReward.remaining, 1);
     assert.equal(engine.CHEST_LEVEL_REWARD, 1);
   });
 

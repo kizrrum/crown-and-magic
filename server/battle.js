@@ -12,6 +12,8 @@
 // ближний бой стрелков (заблокированный стрелок бьёт только вплотную и вполсилы),
 // действие «Оборона» (defend: +2 к защите до начала следующего хода отряда).
 
+const skills = require('./skills');
+
 const GRID_WIDTH = 8;
 const GRID_HEIGHT = 6;
 const MAX_NEUTRAL_STEPS = 100; // защита от бесконечного цикла авто-игры нейтралов
@@ -358,7 +360,8 @@ function makeUnit(
   count,
   pos,
   bonus = 0,
-  defenseBonus = bonus
+  defenseBonus = bonus,
+  initiativeBonus = 0
 ) {
   const stats = unitStats(type);
   return {
@@ -373,7 +376,7 @@ function makeUnit(
     damage: stats.damage,
     attack: stats.attack + bonus,
     defense: stats.defense + defenseBonus,
-    initiative: stats.initiative,
+    initiative: stats.initiative + initiativeBonus,
     range: stats.range,
     moveRange: stats.moveRange,
     hasMoved: false,
@@ -495,9 +498,12 @@ function createBattle(state, attackerId, defenderId, tile, options = {}) {
   // Юниты атакующего: по одному BattleUnit на элемент hero.army
   const attacker = state.players.find((p) => p.id === attackerId);
   // H2/M2: бонус уровня героя (+1 атака/защита за уровень выше первого) и артефакты
+  // S1: Нападение добавляет +1 атаки за ступень и +1 инициативы на 2-й/3-й ступени.
   const attackerBonus = heroLevelBonus(state, attackerId);
   const attackerArtifacts = heroArtifactBonuses(state, attackerId);
   if (attacker) {
+    const offenseAttack = skills.heroOffenseAttackBonus(attacker.hero);
+    const offenseInitiative = skills.heroOffenseInitiativeBonus(attacker.hero);
     attacker.hero.army.forEach((stack, index) => {
       units.push(
         makeUnit(
@@ -506,8 +512,9 @@ function createBattle(state, attackerId, defenderId, tile, options = {}) {
           stack.type,
           stack.count,
           { x: 0, y: START_Y_ORDER[index % START_Y_ORDER.length] },
-          attackerBonus + attackerArtifacts.attack,
-          attackerBonus + attackerArtifacts.defense
+          attackerBonus + attackerArtifacts.attack + offenseAttack,
+          attackerBonus + attackerArtifacts.defense,
+          offenseInitiative
         )
       );
     });
@@ -537,6 +544,8 @@ function createBattle(state, attackerId, defenderId, tile, options = {}) {
     const defenderBonus = heroLevelBonus(state, defenderId);
     const defenderArtifacts = heroArtifactBonuses(state, defenderId);
     if (defender) {
+      const defenderOffenseAttack = skills.heroOffenseAttackBonus(defender.hero);
+      const defenderOffenseInitiative = skills.heroOffenseInitiativeBonus(defender.hero);
       defender.hero.army.forEach((stack, index) => {
         units.push(
           makeUnit(
@@ -545,8 +554,9 @@ function createBattle(state, attackerId, defenderId, tile, options = {}) {
             stack.type,
             stack.count,
             { x: grid.width - 1, y: START_Y_ORDER[index % START_Y_ORDER.length] },
-            defenderBonus + defenderArtifacts.attack,
-            defenderBonus + defenderArtifacts.defense
+            defenderBonus + defenderArtifacts.attack + defenderOffenseAttack,
+            defenderBonus + defenderArtifacts.defense,
+            defenderOffenseInitiative
           )
         );
       });
@@ -578,8 +588,18 @@ function createBattle(state, attackerId, defenderId, tile, options = {}) {
   if (isM1Options(options)) {
     battle.m1 = { seq: 0, moraleRounds: {} };
     const procBonus = {};
-    if (attackerArtifacts.proc > 0) procBonus[attackerId] = attackerArtifacts.proc;
-    const defenderProc = heroArtifactBonuses(state, defenderId).proc;
+    // S1: Лидерство добавляет +10 п.п. к Удаче и Боевому духу за ступень (только m1).
+    const attackerProc =
+      attackerArtifacts.proc +
+      (attacker ? skills.heroLeadershipProcBonus(attacker.hero) : 0);
+    if (attackerProc > 0) procBonus[attackerId] = attackerProc;
+    const defenderProc =
+      heroArtifactBonuses(state, defenderId).proc +
+      (defenderId !== 'neutral'
+        ? skills.heroLeadershipProcBonus(
+            (state.players.find((p) => p && p.id === defenderId) || {}).hero
+          )
+        : 0);
     if (defenderProc > 0) procBonus[defenderId] = defenderProc;
     if (Object.keys(procBonus).length > 0) battle.m1.procBonus = procBonus;
   }

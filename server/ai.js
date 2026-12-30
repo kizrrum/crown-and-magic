@@ -551,9 +551,17 @@ function chooseAiAdventureAction(state, playerId = AI_PLAYER_ID, options = {}) {
     return { type: 'end_turn' };
   }
 
-  // 1) Приз открытого сундука: золото при нехватке, иначе уровень героя.
+  // 1) Приз открытого сундука или выбор навыка при повышении уровня.
   if (state.pendingReward) {
     if (state.pendingReward.playerId === playerId) {
+      // S1: бот детерминированно берёт первый доступный навык из options.
+      if (state.pendingReward.type === 'level_up') {
+        const options = Array.isArray(state.pendingReward.options)
+          ? state.pendingReward.options
+          : [];
+        if (options.length > 0) return { type: 'choose_skill', skill: options[0] };
+        return { type: 'end_turn' };
+      }
       const reward = player.gold < AI_CHEST_GOLD_THRESHOLD ? 'gold' : 'level';
       return { type: 'choose_chest_reward', reward };
     }

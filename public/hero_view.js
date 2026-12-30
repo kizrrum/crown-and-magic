@@ -28,9 +28,82 @@ export function heroHasArtifact(hero, artifactId) {
   return heroArtifacts(hero).includes(artifactId);
 }
 
+// S1: навыки героя синхронны с server/skills.js (ступени 0..3, ленивое hero.skills).
+export const HERO_SKILL_IDS = ['logistics', 'wisdom', 'leadership', 'offense'];
+export const HERO_SKILL_MAX_RANK = 3;
+export const HERO_SKILL_OPTIONS_COUNT = 2;
+export const HERO_WISDOM_MANA_PER_RANK = 3;
+
+export function heroSkillRank(hero, skillId) {
+  if (!hero || !hero.skills || typeof hero.skills !== 'object') return 0;
+  if (!HERO_SKILL_IDS.includes(skillId)) return 0;
+  const rank = hero.skills[skillId];
+  if (!Number.isInteger(rank) || rank < 1) return 0;
+  return Math.min(HERO_SKILL_MAX_RANK, rank);
+}
+
+export function heroHasSkill(hero, skillId) {
+  return heroSkillRank(hero, skillId) > 0;
+}
+
+export function heroLearnedSkills(hero) {
+  return HERO_SKILL_IDS.map((id) => ({ id, rank: heroSkillRank(hero, id) })).filter(
+    (skill) => skill.rank > 0
+  );
+}
+
+export function heroSkillOptions(hero) {
+  return HERO_SKILL_IDS.filter((id) => heroSkillRank(hero, id) < HERO_SKILL_MAX_RANK).slice(
+    0,
+    HERO_SKILL_OPTIONS_COUNT
+  );
+}
+
+// S1: отображение одного навыка на ступени rank (1..3): название, ступень и бонусы.
+export function getHeroSkillCard(skillId, rank) {
+  if (!HERO_SKILL_IDS.includes(skillId)) return null;
+  const lvl = Number.isInteger(rank) && rank >= 1 ? Math.min(HERO_SKILL_MAX_RANK, rank) : 1;
+  let effect = '';
+  let extra = '';
+  if (skillId === 'logistics') {
+    effect = t('skill.effect.logistics', { bonus: lvl });
+  } else if (skillId === 'wisdom') {
+    effect = t('skill.effect.wisdom', { bonus: lvl * HERO_WISDOM_MANA_PER_RANK });
+  } else if (skillId === 'leadership') {
+    effect = t('skill.effect.leadership', { bonus: lvl * 10 });
+  } else if (skillId === 'offense') {
+    effect = t('skill.effect.offense', { bonus: lvl });
+    if (lvl >= 2) extra = t('skill.effect.offenseInitiative', { bonus: 1 });
+  }
+  return {
+    id: skillId,
+    label: t('skill.' + skillId),
+    rank: lvl,
+    rankLabel: t('skill.rank.' + lvl),
+    effect,
+    extra,
+  };
+}
+
+export function getHeroSkillsView(hero) {
+  return heroLearnedSkills(hero)
+    .map((skill) => getHeroSkillCard(skill.id, skill.rank))
+    .filter(Boolean);
+}
+
 // Сапоги скороходов повышают максимум очков хода только этому герою (8 → 10).
+// S1: Логистика добавляет +1 к максимуму за ступень.
 export function heroMaxMovePoints(hero) {
-  return MAX_MOVE_POINTS_HINT + (heroHasArtifact(hero, 'boots') ? ARTIFACT_BOOTS_BONUS : 0);
+  return (
+    MAX_MOVE_POINTS_HINT +
+    (heroHasArtifact(hero, 'boots') ? ARTIFACT_BOOTS_BONUS : 0) +
+    heroSkillRank(hero, 'logistics')
+  );
+}
+
+// S1: Мудрость повышает максимум маны героя на +3 за ступень (9 → 12 → 15 → 18).
+export function heroMaxMana(hero) {
+  return HERO_MAX_MANA_HINT + heroSkillRank(hero, 'wisdom') * HERO_WISDOM_MANA_PER_RANK;
 }
 
 // Ступень G, шаг G1.3: остаток очков перемещения героя для UI и подсветки.
@@ -194,6 +267,10 @@ function placeholderView(playerId) {
     xpProgress: null,
     xpPercent: 0,
     xpBar: null,
+    // S1: изученные навыки героя
+    skills: [],
+    skillsEmpty: true,
+    manaMax: null,
     // Ступень G3: HP и мана героя (полоски) — до готовности данных заглушки
     hp: null,
     hpText: '—',
@@ -298,7 +375,10 @@ export function getHeroView(state, myPlayerId) {
     : Number.isFinite(hero.mana)
       ? hero.mana
       : null;
-  const manaBar = manaValue === null ? null : valueBar(manaValue, HERO_MAX_MANA_HINT);
+  // S1: Мудрость повышает максимум маны (9 + 3 за ступень).
+  const maxMana = heroMaxMana(hero);
+  const manaBar = manaValue === null ? null : valueBar(manaValue, maxMana);
+  const skills = getHeroSkillsView(hero);
 
   // Шаг G1.3: остаток очков перемещения показываем только в фазе adventure;
   // в бою и после конца игры — заглушка.
@@ -352,10 +432,13 @@ export function getHeroView(state, myPlayerId) {
     xpProgress,
     xpPercent,
     xpBar,
+    skills,
+    skillsEmpty: skills.length === 0,
     hp,
     hpText: hpBar ? hpBar.text : '—',
     hpBar,
     mana: manaValue,
+    manaMax: maxMana,
     manaText: manaBar ? manaBar.text : '—',
     manaBar,
     army,

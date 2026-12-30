@@ -20,6 +20,7 @@
 // без options.mapSeed (или при неудаче генератора) — прежняя фиксированная карта.
 
 const battleLogic = require('./battle');
+const skillsLogic = require('./skills');
 const mapGen = require('./map_gen');
 
 const MAP_WIDTH = 24;
@@ -179,8 +180,18 @@ function heroHasArtifact(hero, artifactId) {
 }
 
 // Сапоги скороходы повышают максимум очков хода только этому герою (8 → 10).
+// S1: Логистика добавляет +1 к максимуму за каждую ступень.
 function heroMaxMovePoints(hero) {
-  return MAX_MOVE_POINTS + (heroHasArtifact(hero, 'boots') ? ARTIFACT_BOOTS_BONUS : 0);
+  return (
+    MAX_MOVE_POINTS +
+    (heroHasArtifact(hero, 'boots') ? ARTIFACT_BOOTS_BONUS : 0) +
+    skillsLogic.heroLogisticsBonus(hero)
+  );
+}
+
+// S1: максимум маны героя — 9 + 3 за каждую ступень Мудрости.
+function heroMaxMana(hero) {
+  return START_MANA + skillsLogic.heroWisdomManaBonus(hero);
 }
 
 function heroHasVisitedShrine(hero, tileIndex) {
@@ -261,6 +272,158 @@ function awardHeroXp(player, amount) {
     levelBefore: before.level,
     levelAfter,
   };
+}
+
+// S1: выбор навыка при повышении уровня. Формат pendingReward:
+// { type: 'level_up', playerId, options: [skillA, skillB], remaining }.
+function skillRemainingOf(reward) {
+  return reward && Number.isInteger(reward.remaining) && reward.remaining >= 1
+    ? reward.remaining
+    : 1;
+}
+
+function makeLevelUpReward(player, remaining) {
+  if (!player || !player.hero) return null;
+  const options = skillsLogic.skillOptionsFor(player.hero);
+  if (options.length === 0) return null;
+  return {
+    type: 'level_up',
+    playerId: player.id,
+    options,
+    remaining: Math.max(1, Number.isInteger(remaining) ? remaining : 1),
+  };
+}
+
+function deferredSkillUps(hero) {
+  return hero && Number.isInteger(hero.pendingSkillUps) && hero.pendingSkillUps > 0
+    ? hero.pendingSkillUps
+    : 0;
+}
+
+// S1: выдать герою levels выборов навыка. Если слот pendingReward занят сундуком,
+// выбор не затирает его, а откладывается в ленивом hero.pendingSkillUps.
+function addLevelUpSkills(state, player, levels) {
+  if (!state || !player || !player.hero) return;
+  const count = Number.isInteger(levels) && levels > 0 ? levels : 0;
+  if (count === 0) return;
+  if (skillsLogic.skillOptionsFor(player.hero).length === 0) {
+    delete player.hero.pendingSkillUps;
+    return;
+  }
+
+  const owed = count + deferredSkillUps(player.hero);
+  const existing = state.pendingReward;
+  if (existing) {
+    if (existing.type === 'level_up' && existing.playerId === player.id) {
+      const remaining = skillRemainingOf(existing) + owed;
+      const reward = makeLevelUpReward(player, remaining);
+      delete player.hero.pendingSkillUps;
+      state.pendingReward = reward;
+    } else {
+      player.hero.pendingSkillUps = owed;
+    }
+    return;
+  }
+
+  delete player.hero.pendingSkillUps;
+  state.pendingReward = makeLevelUpReward(player, owed);
+}
+
+// S1: показать отложенный выбор навыка, когда слот pendingReward освободился.
+function materializeDeferredSkillReward(state, player) {
+  if (!state || state.pendingReward || !player || !player.hero) return;
+  const owed = deferredSkillUps(player.hero);
+  if (owed === 0) return;
+  const reward = makeLevelUpReward(player, owed);
+  delete player.hero.pendingSkillUps;
+  if (reward) state.pendingReward = reward;
+}
+
+// S1: мягкий гейт для старых клиентов и тестов. Если игрок получил уровень,
+// но вместо choose_skill прислал обычное действие, детерминированно берём первый
+// доступный вариант за него (без отдельного actionSeq) и продолжаем действие.
+function autoResolveLevelUpRewards(state, playerId) {
+  const next = structuredClone(state);
+  let guard = 0;
+
+  while (
+    next.pendingReward &&
+    next.pendingReward.type === 'level_up' &&
+    next.pendingReward.playerId === playerId &&
+    guard < 100
+  ) {
+    guard += 1;
+    const reward = next.pendingReward;
+    const player = next.players.find((p) => p && p.id === reward.playerId);
+    if (!player || !player.hero) {
+      next.pendingReward = null;
+      break;
+    }
+    const options = Array.isArray(reward.options) ? reward.options : [];
+    const chosen = options[0];
+    const raised = chosen ? skillsLogic.raiseHeroSkill(player.hero, chosen) : null;
+    const remaining = raised === null ? 0 : skillRemainingOf(reward) - 1;
+    if (remaining > 0) {
+      const nextReward = makeLevelUpReward(player, remaining);
+      next.pendingReward = nextReward;
+      if (!nextReward) break;
+    } else {
+      next.pendingReward = null;
+    }
+  }
+
+  const target = next.players.find((p) => p && p.id === playerId);
+  if (target && target.hero) {
+    let owed = deferredSkillUps(target.hero);
+    while (owed > 0 && guard < 100) {
+      guard += 1;
+      const options = skillsLogic.skillOptionsFor(target.hero);
+      if (options.length === 0) break;
+      const raised = skillsLogic.raiseHeroSkill(target.hero, options[0]);
+      if (raised === null) break;
+      owed -= 1;
+    }
+    if (owed > 0) target.hero.pendingSkillUps = owed;
+    else delete target.hero.pendingSkillUps;
+  }
+
+  return next;
+}
+
+// S1: явный выбор навыка (действие choose_skill).
+function applyChooseSkill(state, skill) {
+  const reward = state.pendingReward;
+  if (
+    !reward ||
+    reward.type !== 'level_up' ||
+    reward.playerId !== state.currentPlayerId
+  ) {
+    return { ok: false, reason: 'no_pending_reward' };
+  }
+  if (
+    typeof skill !== 'string' ||
+    !Array.isArray(reward.options) ||
+    !reward.options.includes(skill) ||
+    skillsLogic.heroSkillRank(
+      (state.players.find((p) => p.id === state.currentPlayerId) || {}).hero,
+      skill
+    ) >= skillsLogic.SKILL_MAX_RANK
+  ) {
+    return { ok: false, reason: 'bad_action' };
+  }
+
+  const next = structuredClone(state);
+  const player = next.players.find((p) => p.id === next.currentPlayerId);
+  if (!player || !player.hero || skillsLogic.raiseHeroSkill(player.hero, skill) === null) {
+    return { ok: false, reason: 'bad_action' };
+  }
+
+  const remaining = skillRemainingOf(reward) - 1;
+  next.pendingReward = remaining > 0 ? makeLevelUpReward(player, remaining) : null;
+  if (!next.pendingReward) materializeDeferredSkillReward(next, player);
+  next.actionSeq += 1;
+
+  return { ok: true, state: next };
 }
 
 // R1: опыт за победу в бою — суммарное HP побеждённой армии, минимум BATTLE_XP_MIN (15).
@@ -451,55 +614,78 @@ function applyAction(state, playerId, action, options = {}) {
     return { ok: false, reason: 'bad_action' };
   }
 
-  // H2: пока приз открытого сундука не выбран, прочие действия недоступны
-  if (state.pendingReward && action.type !== 'choose_chest_reward') {
-    return { ok: false, reason: 'reward_pending' };
+  // H2: пока приз открытого сундука не выбран, прочие действия недоступны.
+  // S1: выбор навыка level_up — мягкий гейт (см. autoResolveLevelUpRewards ниже).
+  if (state.pendingReward && state.pendingReward.type !== 'level_up') {
+    if (action.type !== 'choose_chest_reward') {
+      return { ok: false, reason: 'reward_pending' };
+    }
+  }
+
+  if (state.pendingReward && state.pendingReward.type === 'level_up') {
+    if (action.type === 'choose_skill') {
+      return applyChooseSkill(state, action.skill);
+    }
+  }
+
+  let actionState = state;
+  if (
+    state.pendingReward &&
+    state.pendingReward.type === 'level_up' &&
+    action.type !== 'choose_skill'
+  ) {
+    actionState = autoResolveLevelUpRewards(state, playerId);
   }
 
   // d) смена цвета героя на карте
   if (action.type === 'choose_color') {
-    return applyChooseColor(state, action.color);
+    return applyChooseColor(actionState, action.color);
   }
 
   // d) end_turn
   if (action.type === 'end_turn') {
-    return applyEndTurn(state);
+    return applyEndTurn(actionState);
   }
 
   // d) move_hero
   if (action.type === 'move_hero') {
-    return applyMoveHero(state, action.to, options);
+    return applyMoveHero(actionState, action.to, options);
   }
 
   // e) постройка казармы и найм юнитов
   if (action.type === 'build_barracks') {
-    return applyBuildBarracks(state);
+    return applyBuildBarracks(actionState);
   }
 
   // M3: Гильдия магов — вторая постройка города, открывает заклинания 2-го круга.
   if (action.type === 'build_mage_guild') {
-    return applyBuildMageGuild(state);
+    return applyBuildMageGuild(actionState);
   }
 
   if (action.type === 'recruit_pikeman') {
-    return applyRecruitPikeman(state);
+    return applyRecruitPikeman(actionState);
   }
 
   if (action.type === 'recruit_archer') {
-    return applyRecruitArcher(state);
+    return applyRecruitArcher(actionState);
   }
 
   if (action.type === 'recruit_cavalry') {
-    return applyRecruitCavalry(state);
+    return applyRecruitCavalry(actionState);
   }
 
   if (action.type === 'recruit_mage') {
-    return applyRecruitMage(state);
+    return applyRecruitMage(actionState);
   }
 
   // H2: выбор приза открытого сундука (золото или уровень героя)
   if (action.type === 'choose_chest_reward') {
-    return applyChooseChestReward(state, action.reward);
+    return applyChooseChestReward(actionState, action.reward);
+  }
+
+  // S1: выбор навыка без активного level_up (или после мягкого автовыбора)
+  if (action.type === 'choose_skill') {
+    return applyChooseSkill(actionState, action.skill);
   }
 
   // f) всё остальное
@@ -718,14 +904,16 @@ function applyEndTurn(state) {
     finishedPlayer.gold += ownedMines * MINE_INCOME;
 
     // Ступень E5: регенерация маны героя (+2, не выше START_MANA).
+    // S1: Мудрость повышает максимум маны (+3 за ступень) и даёт +1 к регену.
     // Фолбэк для старых снапшотов без hero.mana — начинаем с максимума.
     const hero = finishedPlayer.hero;
     if (hero) {
-      // Фолбэк для старых снапшотов без hero.mana — начинаем с максимума.
-      const current = Number.isInteger(hero.mana) ? Math.max(0, hero.mana) : START_MANA;
-      hero.mana = Math.min(START_MANA, current + MANA_REGEN);
-      // Ступень G1.1 / M2: новый запас очков перемещения только завершившему ход герою
-      // (с учётом Сапог скороходов: максимум этого героя может быть 10).
+      const maxMana = heroMaxMana(hero);
+      const current = Number.isInteger(hero.mana) ? Math.max(0, hero.mana) : maxMana;
+      const regen = MANA_REGEN + skillsLogic.heroWisdomRegenBonus(hero);
+      hero.mana = Math.min(maxMana, current + regen);
+      // Ступень G1.1 / M2 / S1: новый запас очков перемещения только завершившему ход
+      // герою (Сапоги скороходов и Логистика повышают максимум этого героя).
       hero.movePoints = heroMaxMovePoints(hero);
     }
   }
@@ -971,6 +1159,7 @@ function applyChooseChestReward(state, reward) {
   const next = structuredClone(state);
   const nextPlayer = next.players.find((p) => p.id === next.currentPlayerId);
 
+  let levelsGained = 0;
   if (reward === 'gold') {
     nextPlayer.gold += CHEST_GOLD_REWARD;
   } else {
@@ -981,9 +1170,16 @@ function applyChooseChestReward(state, reward) {
     awardHeroXp(nextPlayer, CHEST_XP_REWARD);
     const legacyLevel = levelBefore + CHEST_LEVEL_REWARD;
     if (nextPlayer.hero.level < legacyLevel) nextPlayer.hero.level = legacyLevel;
+    levelsGained = Math.max(0, heroLevelInfo(nextPlayer.hero).level - levelBefore);
   }
 
   next.pendingReward = null;
+  // S1: новый уровень после сундука открывает выбор навыка (или показывает отложенный).
+  if (levelsGained > 0) {
+    addLevelUpSkills(next, nextPlayer, levelsGained);
+  } else {
+    materializeDeferredSkillReward(next, nextPlayer);
+  }
   next.actionSeq += 1;
 
   return { ok: true, state: next };
@@ -1060,10 +1256,20 @@ function finishBattle(state, battle, result) {
     if (attacker) syncMana(attacker, battle);
 
     // R1: победа над нейтралами даёт победителю опыт за побеждённую армию
-    if (attacker) awardHeroXp(attacker, battleXpReward(state, battle, attacker.id));
+    let skillLevels = 0;
+    if (attacker) {
+      const resultXp = awardHeroXp(attacker, battleXpReward(state, battle, attacker.id));
+      if (resultXp) {
+        skillLevels = Math.max(0, resultXp.levelAfter - resultXp.levelBefore);
+      }
+    }
 
     next.phase = 'adventure';
     next.battle = null;
+    // S1: новый уровень в бою открывает выбор навыка (после возврата в adventure).
+    if (attacker && skillLevels > 0) {
+      addLevelUpSkills(next, attacker, skillLevels);
+    }
     next.actionSeq += 1;
     return next;
   }
@@ -1116,6 +1322,14 @@ module.exports = {
   heroXp,
   heroLevelInfo,
   battleXpReward,
+  // S1: навыки героя (ступени 0..3, ленивое hero.skills)
+  SKILL_IDS: skillsLogic.SKILL_IDS,
+  SKILL_MAX_RANK: skillsLogic.SKILL_MAX_RANK,
+  SKILL_OPTIONS_COUNT: skillsLogic.SKILL_OPTIONS_COUNT,
+  heroSkillRank: skillsLogic.heroSkillRank,
+  heroLearnedSkills: skillsLogic.heroLearnedSkills,
+  skillOptionsFor: skillsLogic.skillOptionsFor,
+  heroMaxMana,
   // M2: святилища, артефакты и максимум очков хода героя
   SHRINE_TILES,
   ARTIFACT_IDS,

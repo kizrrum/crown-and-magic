@@ -697,6 +697,8 @@ describe('I2: runAiAdventureTurn — ход бота на карте целик�
     assert.equal(res.ok, true);
     assert.deepEqual(res.actions, [
       { type: 'choose_chest_reward', reward: 'level' },
+      // S1: бот автоматически берёт первый доступный навык.
+      { type: 'choose_skill', skill: 'logistics' },
       { type: 'recruit_cavalry' },
       { type: 'recruit_cavalry' },
       { type: 'recruit_cavalry' },
@@ -706,6 +708,7 @@ describe('I2: runAiAdventureTurn — ход бота на карте целик�
 
     const p2 = res.state.players[1];
     assert.equal(p2.hero.level, 2);
+    assert.equal(p2.hero.skills.logistics, 1);
     assert.equal(p2.gold, 0);
     assert.deepEqual(p2.hero.army, [
       { type: 'pikeman', count: 11 },
