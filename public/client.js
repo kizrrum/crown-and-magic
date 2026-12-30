@@ -47,6 +47,7 @@ import { HERO_MAX_HP_HINT, HERO_MAX_MANA_HINT, valueBar } from './hp_view.js';
 import {
   PROFILE_NAME_MAX_LENGTH,
   PROFILE_ID_STORAGE_KEY,
+  PROFILE_CACHE_STORAGE_KEY,
   PROFILE_EVENTS,
   profileDisplayName,
   profileTitleName,
@@ -58,6 +59,12 @@ import {
   profileModalNext,
   isProfileBackdropClick,
   isProfileEscape,
+  // Ступень V2: награды ранга, кэш профиля и перенос Зала славы по ключу
+  profileRankEffects,
+  normalizeProfileIdInput,
+  profileCacheFromJson,
+  profileCacheToJson,
+  profileSyncStatusText,
 } from './profile_view.js';
 import {
   readDevicePixelRatio,
@@ -130,6 +137,12 @@ import {
   particleCountForQuality,
   PARTICLE_QUALITY_STORAGE_KEY,
   DEFAULT_PARTICLE_QUALITY,
+  // Ступень V2: разблокируемая тема частиц «Драконье пламя»
+  applyParticleTheme,
+  normalizeParticleTheme,
+  isParticleThemeUnlocked,
+  PARTICLE_THEME_STORAGE_KEY,
+  DEFAULT_PARTICLE_THEME,
 } from './lobby_particles.js';
 
 const params = new URLSearchParams(window.location.search);
@@ -321,9 +334,22 @@ const profileAchievementsEl = document.getElementById('profile-achievements');
 const profileLeaderboardEl = document.getElementById('profile-leaderboard');
 const profileIdValueEl = document.getElementById('profile-id-value');
 const profileIdCopyBtn = document.getElementById('profile-id-copy');
+// Ступень V2: статус синхронизации, перенос профиля по ключу и тема частиц.
+const profileSyncStatusEl = document.getElementById('profile-sync-status');
+const profileIdBindInput = document.getElementById('profile-id-bind-input');
+const profileIdBindApplyBtn = document.getElementById('profile-id-bind-apply');
+const lobbyParticleThemeBtn = document.getElementById('lobby-particle-theme');
 // Профиль полководца и Топ-10 приходят только с сервера (profile_update).
 let myProfile = null;
 let myLeaderboard = [];
+// Ступень V2: пока ответ сервера не пришёл, окно «Зал славы» показывает локальный кэш
+// и честный статус «Синхронизация с сервером...» — кнопка не бывает «мёртвой».
+let profileSyncPending = true;
+// Привязанный с другого устройства ID (перекрывает локальный cm:profile-id).
+let profileIdOverride = null;
+function activeProfileId() {
+  return profileIdOverride || profileId;
+}
 const LOBBY_STAT_IDS = {
   played: 'lobby-stat-played',
   aiWins: 'lobby-stat-ai-wins',
@@ -489,6 +515,8 @@ function applyStaticLanguage() {
   setTextById('lobby-particles-low', 'lobby.particlesLow');
   setTextById('lobby-particles-medium', 'lobby.particlesMedium');
   setTextById('lobby-particles-high', 'lobby.particlesHigh');
+  // Ступень V2: подпись кнопки темы частиц (замок/пламя) на текущем языке.
+  updateLobbyParticleThemeButton();
   // Ступень T2: переключатель сложности ИИ (Новичок / Опытный / Ветеран)
   const difficultySwitch = document.getElementById('lobby-ai-difficulty');
   if (difficultySwitch) difficultySwitch.setAttribute('aria-label', t('lobby.difficultyAria'));
@@ -1775,6 +1803,35 @@ function saveParticleQualityPref(quality) {
 
 let lobbyParticleQuality = readParticleQualityPref();
 
+// Ступень V2: тема частиц «Драконье пламя» (открывается достижением veteran_slayer).
+// Желание игрока хранится в localStorage cm:particle-theme, но применяется только
+// если тема открыта: без достижения поле остаётся в исходной палитре «Магические искры».
+function readParticleThemePref() {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return normalizeParticleTheme(window.localStorage.getItem(PARTICLE_THEME_STORAGE_KEY));
+    }
+  } catch (err) {
+    /* localStorage может быть запрещён (приватный режим/политики) */
+  }
+  return DEFAULT_PARTICLE_THEME;
+}
+
+function saveParticleThemePref(theme) {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(PARTICLE_THEME_STORAGE_KEY, normalizeParticleTheme(theme));
+    }
+  } catch (err) {
+    /* ignore */
+  }
+}
+
+let lobbyParticleThemePref = readParticleThemePref();
+let lobbyParticleTheme = isParticleThemeUnlocked(lobbyParticleThemePref, myProfile)
+  ? lobbyParticleThemePref
+  : DEFAULT_PARTICLE_THEME;
+
 // Логический размер фоновой канвы = размер окна (CSS: position: fixed; inset: 0).
 function lobbyParticleSize() {
   const win = typeof window !== 'undefined' ? window : null;
@@ -1790,6 +1847,8 @@ function syncLobbyParticleCanvas() {
   syncCanvasBuffer(lobbyBgCanvas, size.width, size.height, readDevicePixelRatio(window), size.width);
   if (!lobbyParticleField) {
     lobbyParticleField = createParticleField({ width: size.width, height: size.height, count: particleCountForQuality(lobbyParticleQuality) });
+    // Ступень V2: поле собирается сразу в текущей теме частиц.
+    applyParticleTheme(lobbyParticleField, lobbyParticleTheme);
   } else if (lobbyParticleField.width !== size.width || lobbyParticleField.height !== size.height) {
     resizeParticleField(lobbyParticleField, size.width, size.height);
   }
@@ -1885,6 +1944,8 @@ function applyLobbyParticleQuality(quality) {
   });
   lobbyParticleField.time = time;
   lobbyParticleField.waves = waves;
+  // Ступень V2: тема частиц сохраняется при смене плотности.
+  applyParticleTheme(lobbyParticleField, lobbyParticleTheme);
   if (lobbyOpen && !lobbyParticlesAllowed()) renderLobbyParticleFrame();
   return next;
 }
@@ -1897,6 +1958,94 @@ function updateLobbyParticleButtons() {
     btn.setAttribute('aria-pressed', quality === lobbyParticleQuality ? 'true' : 'false');
   }
 }
+
+// ---------------------------------------------------------------------------
+// Ступень V2: переключатель темы частиц «Драконье пламя» (рядом с плотностью)
+// ---------------------------------------------------------------------------
+
+// Кнопка темы: пока достижение veteran_slayer не открыто — замок 🔒 с подсказкой.
+function updateLobbyParticleThemeButton() {
+  if (!lobbyParticleThemeBtn) return;
+  const unlocked = isParticleThemeUnlocked('dragonfire', myProfile);
+  const active = lobbyParticleTheme === 'dragonfire';
+  const label = unlocked
+    ? active
+      ? t('lobby.themeDragonfire')
+      : t('lobby.themeArcane')
+    : t('lobby.themeDragonfire');
+  const icon = unlocked ? (active ? '🔥' : '✨') : '🔒';
+  // Иконка и подпись — отдельными узлами: на узких экранах подпись скрывается CSS,
+  // и кнопка превращается в компактную пиктограмму рядом с плотностью частиц.
+  lobbyParticleThemeBtn.textContent = '';
+  const iconEl = document.createElement('span');
+  iconEl.className = 'lobby-particle-theme-ico';
+  iconEl.setAttribute('aria-hidden', 'true');
+  iconEl.textContent = icon;
+  const labelEl = document.createElement('span');
+  labelEl.className = 'lobby-particle-theme-label';
+  labelEl.textContent = label;
+  lobbyParticleThemeBtn.appendChild(iconEl);
+  lobbyParticleThemeBtn.appendChild(labelEl);
+  lobbyParticleThemeBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  lobbyParticleThemeBtn.setAttribute('aria-label', t('lobby.themeAria'));
+  lobbyParticleThemeBtn.setAttribute(
+    'title',
+    unlocked ? `${t('lobby.themeAria')}: ${label}` : t('lobby.themeLockedHint')
+  );
+  lobbyParticleThemeBtn.classList.toggle('is-locked', !unlocked);
+  if (lobbyParticleThemeBtn.dataset) lobbyParticleThemeBtn.dataset.theme = lobbyParticleTheme;
+}
+
+// Применить тему: без открытого достижения тема не включается (тост с подсказкой).
+function applyLobbyParticleTheme(theme) {
+  const next = normalizeParticleTheme(theme);
+  if (!isParticleThemeUnlocked(next, myProfile)) {
+    updateLobbyParticleThemeButton();
+    return lobbyParticleTheme;
+  }
+  lobbyParticleTheme = next;
+  lobbyParticleThemePref = next;
+  saveParticleThemePref(next);
+  if (lobbyParticleField) applyParticleTheme(lobbyParticleField, next);
+  updateLobbyParticleThemeButton();
+  if (lobbyOpen && lobbyParticleField) renderLobbyParticleFrame();
+  return next;
+}
+
+// Клик по кнопке темы: «Магические искры» ↔ «Драконье пламя».
+function toggleLobbyParticleTheme() {
+  if (!isParticleThemeUnlocked('dragonfire', myProfile)) {
+    toastSpec = () => t('lobby.themeLockedToast');
+    showToast(t('lobby.themeLockedToast'));
+    return lobbyParticleTheme;
+  }
+  const next = lobbyParticleTheme === 'dragonfire' ? 'arcane' : 'dragonfire';
+  const applied = applyLobbyParticleTheme(next);
+  const text = applied === 'dragonfire' ? t('lobby.themeDragonfireToast') : t('lobby.themeArcaneToast');
+  toastSpec = () => text;
+  showToast(text);
+  return applied;
+}
+
+// Профиль пришёл с сервера: если достижение открылось, применяем сохранённое желание.
+function syncParticleThemeWithProfile() {
+  const unlocked = isParticleThemeUnlocked(lobbyParticleThemePref, myProfile);
+  const desired = unlocked ? lobbyParticleThemePref : DEFAULT_PARTICLE_THEME;
+  if (desired !== lobbyParticleTheme) {
+    lobbyParticleTheme = desired;
+    if (lobbyParticleField) applyParticleTheme(lobbyParticleField, desired);
+    if (lobbyOpen) renderLobbyParticleFrame();
+  }
+  updateLobbyParticleThemeButton();
+}
+
+if (lobbyParticleThemeBtn) {
+  lobbyParticleThemeBtn.addEventListener('click', () => {
+    playSfx('click');
+    toggleLobbyParticleTheme();
+  });
+}
+updateLobbyParticleThemeButton();
 
 // Ступень O2: клик по пустому месту лобби (не по кнопке/полю/модалке) — ударная волна.
 function isLobbyBlankClick(target) {
@@ -4490,6 +4639,11 @@ function applyProfileTranslations() {
   const idLabel = profileModalEl.querySelector('.profile-id-label');
   if (idLabel) idLabel.textContent = t('profile.idLabel');
   if (profileIdCopyBtn) profileIdCopyBtn.textContent = t('profile.copyId');
+  // Ступень V2: поле переноса профиля по ключу с другого устройства.
+  const bindLabel = profileModalEl.querySelector('.profile-bind-label');
+  if (bindLabel) bindLabel.textContent = t('profile.bindLabel');
+  if (profileIdBindInput) profileIdBindInput.setAttribute('placeholder', t('profile.bindPlaceholder'));
+  if (profileIdBindApplyBtn) profileIdBindApplyBtn.textContent = t('profile.bindApply');
   const titles = profileModalEl.querySelectorAll('.profile-section h3');
   if (titles[0]) titles[0].textContent = t('profile.achievementsTitle');
   if (titles[1]) titles[1].textContent = t('profile.leaderboardTitle');
@@ -4497,6 +4651,14 @@ function applyProfileTranslations() {
   if (hint) hint.textContent = t('profile.hint');
   const okBtn = profileModalEl.querySelector('#profile-ok');
   if (okBtn) okBtn.textContent = t('profile.closeButton');
+  renderProfileSyncStatus();
+}
+
+// Ступень V2: статус синхронизации в окне «Зал славы» — «Синхронизация с сервером...» / готово.
+function renderProfileSyncStatus() {
+  if (!profileSyncStatusEl) return;
+  profileSyncStatusEl.textContent = profileSyncStatusText(profileSyncPending);
+  profileSyncStatusEl.dataset.state = profileSyncPending ? 'pending' : 'ready';
 }
 
 // Бейдж профиля в лобби: ник, титул полководца и ID (остальные поля — как раньше).
@@ -4510,16 +4672,26 @@ function renderProfileBadge() {
         (Number.isFinite(myProfile.winsTotal) ? myProfile.winsTotal : 0)
       : '';
   }
-  if (profileIdValueEl) profileIdValueEl.textContent = profileId || '—';
+  // Ступень V2: королевская рамка (winsTotal >= 1) и золотая аура ранга (winsTotal >= 3).
+  if (lobbyProfileEl) {
+    const rank = profileRankEffects(myProfile);
+    lobbyProfileEl.classList.toggle('has-rank-frame', rank.frame);
+    lobbyProfileEl.classList.toggle('has-rank-aura', rank.aura);
+    lobbyProfileEl.dataset.rank = rank.tier;
+  }
+  if (profileIdValueEl) profileIdValueEl.textContent = activeProfileId() || '—';
+  // Тема частиц «Драконье пламя» открывается достижением veteran_slayer.
+  updateLobbyParticleThemeButton();
 }
 
 // Окно «Зал славы»: строка ранга, сетка 8 достижений и Доска почёта (Топ-10).
 function renderProfileModal() {
-  if (profileIdValueEl) profileIdValueEl.textContent = profileId || '—';
+  if (profileIdValueEl) profileIdValueEl.textContent = activeProfileId() || '—';
   if (profileNameInput && document.activeElement !== profileNameInput) {
     profileNameInput.value = myProfile && typeof myProfile.name === 'string' ? myProfile.name : '';
   }
   if (profileRankEl) profileRankEl.textContent = profileRankText(myProfile);
+  renderProfileSyncStatus();
 
   if (profileAchievementsEl) {
     profileAchievementsEl.textContent = '';
@@ -4550,7 +4722,7 @@ function renderProfileModal() {
 
   if (profileLeaderboardEl) {
     profileLeaderboardEl.textContent = '';
-    const rows = leaderboardRows(myLeaderboard, profileId);
+    const rows = leaderboardRows(myLeaderboard, activeProfileId());
     if (rows.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'profile-board-empty';
@@ -4582,11 +4754,55 @@ function renderProfileModal() {
   }
 }
 
+// Ступень V2: локальный кэш профиля — окно «Зал славы» показывает последние
+// известные данные, даже если сервер ещё не ответил (или связь потеряна).
+function readProfileCache() {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return profileCacheFromJson(window.localStorage.getItem(PROFILE_CACHE_STORAGE_KEY));
+    }
+  } catch (err) {
+    /* localStorage недоступен — работаем без кэша */
+  }
+  return null;
+}
+
+function saveProfileCache() {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const text = profileCacheToJson(myProfile, myLeaderboard);
+      if (text) window.localStorage.setItem(PROFILE_CACHE_STORAGE_KEY, text);
+    }
+  } catch (err) {
+    /* ignore */
+  }
+}
+
+function clearProfileCache() {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(PROFILE_CACHE_STORAGE_KEY);
+    }
+  } catch (err) {
+    /* ignore */
+  }
+}
+
+// Восстановление кэша при загрузке страницы: бейдж и окно не пустуют до profile_update.
+const cachedProfile = readProfileCache();
+if (cachedProfile) {
+  if (cachedProfile.profile) myProfile = cachedProfile.profile;
+  if (Array.isArray(cachedProfile.leaderboard)) myLeaderboard = cachedProfile.leaderboard;
+}
+
 // Синхронизация профиля с сервером: profile_sync { profileId, name? } → profile_update.
 function emitProfileSync(name) {
-  if (!profileId) return;
-  const payload = { profileId };
+  const id = activeProfileId();
+  if (!id) return;
+  const payload = { profileId: id };
   if (typeof name === 'string') payload.name = name;
+  profileSyncPending = true;
+  renderProfileSyncStatus();
   socket.emit('profile_sync', payload);
 }
 
@@ -4603,10 +4819,11 @@ function saveProfileName() {
 
 // Скопировать свой profileId — чтобы перенести профиль на другое устройство.
 function copyProfileId() {
-  if (!profileId) return;
+  const id = activeProfileId();
+  if (!id) return;
   try {
     if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
-      const pending = navigator.clipboard.writeText(profileId);
+      const pending = navigator.clipboard.writeText(id);
       if (pending && typeof pending.catch === 'function') pending.catch(() => {});
     }
   } catch (err) {
@@ -4616,26 +4833,79 @@ function copyProfileId() {
   showToast(t('profile.idCopied'));
 }
 
+// Ступень V2: привязать ID профиля с другого устройства (перенос Зала славы).
+// Тот же формат, что принимает сервер: без управляющих символов, 1…64 знака.
+function bindProfileId(raw) {
+  const next = normalizeProfileIdInput(raw);
+  if (!next) {
+    toastSpec = () => t('profile.bindInvalid');
+    showToast(t('profile.bindInvalid'));
+    return false;
+  }
+  if (next === activeProfileId()) {
+    toastSpec = () => t('profile.bindSame');
+    showToast(t('profile.bindSame'));
+    return false;
+  }
+  profileIdOverride = next;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(PROFILE_ID_STORAGE_KEY, next);
+    }
+  } catch (err) {
+    /* localStorage недоступен — привязка живёт до перезагрузки */
+  }
+  // Данные прежнего профиля больше не наши: чистим кэш и ждём ответ сервера.
+  myProfile = null;
+  myLeaderboard = [];
+  clearProfileCache();
+  if (profileIdBindInput) profileIdBindInput.value = '';
+  profileSyncPending = true;
+  renderProfileBadge();
+  if (isProfileOpen()) renderProfileModal();
+  emitProfileSync();
+  toastSpec = () => t('profile.bindApplied');
+  showToast(t('profile.bindApplied'));
+  return true;
+}
+
+// Ступень V2: открытие «Зала славы» не зависит ни от звука, ни от ответа сервера —
+// окно открывается всегда, а данные берутся из кэша/сервера со статусом синхронизации.
+function openProfileHall() {
+  try {
+    playSfx('click');
+  } catch (err) {
+    /* звук не должен мешать открытию окна */
+  }
+  setProfileOpen(true);
+}
+
 // Открытие «Зала славы»: кнопка «🏆 Зал славы» и клик (или Enter/Space) по бейджу профиля.
 if (lobbyHallBtn) {
   lobbyHallBtn.addEventListener('click', () => {
-    playSfx('click');
-    setProfileOpen(profileModalNext(isProfileOpen(), PROFILE_EVENTS.TOGGLE));
+    openProfileHall();
   });
 }
 
 if (lobbyProfileEl) {
   lobbyProfileEl.addEventListener('click', () => {
-    playSfx('click');
-    setProfileOpen(true);
+    openProfileHall();
   });
   lobbyProfileEl.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter' && event.key !== ' ') return;
     event.preventDefault();
-    playSfx('click');
-    setProfileOpen(true);
+    openProfileHall();
   });
 }
+
+// Ступень V2: страховка — делегированный клик по документу. Если кнопка или бейдж
+// были перерисованы (или обработчик потерялся), окно всё равно откроется.
+// Повторный вызов безопасен: openProfileHall только открывает окно, а не переключает его.
+document.addEventListener('click', (event) => {
+  const target = event.target;
+  if (!target || typeof target.closest !== 'function') return;
+  if (target.closest('#lobby-hall-btn') || target.closest('#lobby-profile')) openProfileHall();
+});
 
 if (profileCloseBtn) {
   profileCloseBtn.addEventListener('click', () => {
@@ -4670,6 +4940,22 @@ if (profileIdCopyBtn) {
   profileIdCopyBtn.addEventListener('click', () => {
     playSfx('click');
     copyProfileId();
+  });
+}
+
+// Ступень V2: «Применить» — привязать ID профиля с другого устройства.
+if (profileIdBindApplyBtn) {
+  profileIdBindApplyBtn.addEventListener('click', () => {
+    playSfx('click');
+    bindProfileId(profileIdBindInput ? profileIdBindInput.value : '');
+  });
+}
+
+if (profileIdBindInput) {
+  profileIdBindInput.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    bindProfileId(profileIdBindInput.value);
   });
 }
 
@@ -4745,7 +5031,11 @@ socket.on('profile_update', (payload) => {
   if (payload && Array.isArray(payload.leaderboard)) myLeaderboard = payload.leaderboard;
   const newlyUnlocked =
     payload && Array.isArray(payload.newlyUnlocked) ? payload.newlyUnlocked : [];
+  // Ступень V2: сервер ответил — синхронизация завершена, кэш и тема частиц обновлены.
+  profileSyncPending = false;
+  saveProfileCache();
   renderProfileBadge();
+  syncParticleThemeWithProfile();
   if (isProfileOpen()) renderProfileModal();
   if (newlyUnlocked.length > 0) {
     const text = achievementToastText(newlyUnlocked);
@@ -5250,6 +5540,9 @@ window.tbsDebug = {
       // Ступень O2: плотность частиц (Мало / Средне / Много) и активные ударные волны.
       quality: lobbyParticleQuality,
       targetCount: particleCountForQuality(lobbyParticleQuality),
+      // Ступень V2: тема частиц («Магические искры» / «Драконье пламя»).
+      theme: lobbyParticleTheme,
+      themeUnlocked: isParticleThemeUnlocked('dragonfire', myProfile),
       waves: lobbyParticleField && Array.isArray(lobbyParticleField.waves) ? lobbyParticleField.waves.length : 0,
       width: lobbyParticleField ? lobbyParticleField.width : 0,
       height: lobbyParticleField ? lobbyParticleField.height : 0,
@@ -5307,11 +5600,17 @@ window.tbsDebug = {
   // Ступень V1: профиль полководца, Топ-10 и окно «Зал славы» (для живого смоука).
   get profile() {
     return {
-      profileId,
+      profileId: activeProfileId(),
       profile: myProfile,
       leaderboard: myLeaderboard,
       open: isProfileOpen(),
+      // Ступень V2: идёт ли ещё синхронизация профиля с сервером.
+      pending: profileSyncPending,
     };
+  },
+  // Ступень V2: переключить тему частиц из консоли/смоука ('arcane' | 'dragonfire').
+  setParticleTheme(theme) {
+    return applyLobbyParticleTheme(theme);
   },
   // Ступень L1: текущий язык интерфейса и переключение (для живого смоука/тестов).
   get lang() {

@@ -58,6 +58,8 @@
         <button id="lobby-particles-low" class="lobby-particles-btn" type="button" data-quality="low" aria-pressed="false" data-i18n="lobby.particlesLow">Мало</button>
         <button id="lobby-particles-medium" class="lobby-particles-btn" type="button" data-quality="medium" aria-pressed="true" data-i18n="lobby.particlesMedium">Средне</button>
         <button id="lobby-particles-high" class="lobby-particles-btn" type="button" data-quality="high" aria-pressed="false" data-i18n="lobby.particlesHigh">Много</button>
+        <!-- Ступень V2: компактная кнопка темы частиц «Драконье пламя» (открывается достижением veteran_slayer) -->
+        <button id="lobby-particle-theme" class="lobby-particle-theme" type="button" aria-pressed="false" data-theme="arcane" title="Тема частиц: Драконье пламя">🔥 Драконье пламя</button>
       </div>
       <!-- Ступень T3: двухколоночная компоновка (десктоп) и компактный стек (мобильные):
            слева — настройки и запуск партии, справа — статистика и идущие партии -->
@@ -426,6 +428,8 @@
       <div class="modal-body">
         <div class="profile-you">
           <span id="profile-rank" class="profile-rank">Новобранец · 0 побед · 0/8 достижений</span>
+          <!-- Ступень V2: статус синхронизации с сервером (окно открывается даже без ответа сервера) -->
+          <span id="profile-sync-status" class="profile-sync-status" role="status" aria-live="polite"></span>
           <label class="profile-name-label" for="profile-name-input">Имя полководца</label>
           <div class="profile-name-row">
             <input id="profile-name-input" class="lobby-input profile-name-input" type="text" maxlength="20" placeholder="Имя (до 20 символов)" autocomplete="off" spellcheck="false" />
@@ -436,6 +440,14 @@
             <code id="profile-id-value" class="profile-id-value">—</code>
             <!-- Кнопка копирования своего profileId (перенос профиля на другое устройство) -->
             <button id="profile-id-copy" type="button">Скопировать ID</button>
+          </div>
+          <!-- Ступень V2: перенос Зала славы между устройствами — привязка чужого ID -->
+          <div class="profile-bind-row">
+            <label class="profile-bind-label" for="profile-id-bind-input">Привязать ID с другого устройства</label>
+            <div class="profile-bind-controls">
+              <input id="profile-id-bind-input" class="lobby-input profile-bind-input" type="text" maxlength="64" placeholder="Вставьте ID профиля" autocomplete="off" spellcheck="false" />
+              <button id="profile-id-bind-apply" type="button">Применить</button>
+            </div>
           </div>
         </div>
         <section class="profile-section">

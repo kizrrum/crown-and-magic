@@ -28,6 +28,74 @@ export const FLOW_TIME = 0.18;
 export const MAX_STEP_MS = 64;
 
 // ---------------------------------------------------------------------------
+// Ступень V2: разблокируемая тема частиц «Драконье пламя» (Dragonfire).
+// Вторая, огненно-золотая палитра: открывается достижением veteran_slayer
+// («Убийца Ветерана»). Выбор темы хранится в localStorage под ключом
+// cm:particle-theme — сам модуль localStorage не читает (это делает client.js).
+// ---------------------------------------------------------------------------
+
+export const PARTICLE_THEMES = Object.freeze({ arcane: 'arcane', dragonfire: 'dragonfire' });
+export const PARTICLE_THEME_ORDER = Object.freeze(['arcane', 'dragonfire']);
+export const DEFAULT_PARTICLE_THEME = 'arcane';
+export const PARTICLE_THEME_STORAGE_KEY = 'cm:particle-theme';
+// Огненно-золотая палитра: расплавленное золото, пламя и уголёк.
+export const DRAGONFIRE_COLORS = Object.freeze(['#ff7a18', '#ffb347', '#ff4d1a', '#ffe08a']);
+// Палитры тем: arcane — исходная палитра Crown & Magic (ступень O1).
+export const PARTICLE_THEME_COLORS = Object.freeze({
+  arcane: Object.freeze([...PARTICLE_COLORS]),
+  dragonfire: DRAGONFIRE_COLORS,
+});
+// Достижение, открывающее тему (null — тема доступна сразу).
+export const PARTICLE_THEME_UNLOCKS = Object.freeze({ arcane: null, dragonfire: 'veteran_slayer' });
+export const DRAGONFIRE_WAVE_COLOR = '#ffb347'; // цвет кольца ударной волны
+export const DRAGONFIRE_LINK_COLOR = '#ff8c2b'; // цвет нитей-созвездий
+
+// Тема частиц: 'arcane' | 'dragonfire'; мусор → arcane.
+export function normalizeParticleTheme(value) {
+  const raw = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return PARTICLE_THEME_ORDER.includes(raw) ? raw : DEFAULT_PARTICLE_THEME;
+}
+
+// Палитра темы (массив hex-строк).
+export function particleThemeColors(theme) {
+  return PARTICLE_THEME_COLORS[normalizeParticleTheme(theme)];
+}
+
+// id достижения, открывающего тему (null — доступна всем).
+export function particleThemeUnlockId(theme) {
+  return PARTICLE_THEME_UNLOCKS[normalizeParticleTheme(theme)] || null;
+}
+
+// Открыта ли тема: принимает список открытых достижений или профиль ({ unlocked }).
+export function isParticleThemeUnlocked(theme, profileOrUnlocked) {
+  const id = particleThemeUnlockId(theme);
+  if (!id) return true;
+  const list = Array.isArray(profileOrUnlocked)
+    ? profileOrUnlocked
+    : profileOrUnlocked && Array.isArray(profileOrUnlocked.unlocked)
+      ? profileOrUnlocked.unlocked
+      : [];
+  return list.includes(id);
+}
+
+// Смена палитры у уже созданного поля: цвет каждой частицы берётся по её индексу
+// в палитре (colorIndex), поэтому позиции, скорости и мерцание не меняются.
+export function applyParticleTheme(field, theme) {
+  if (!field || !Array.isArray(field.particles)) return field;
+  const next = normalizeParticleTheme(theme);
+  const palette = PARTICLE_THEME_COLORS[next];
+  for (const p of field.particles) {
+    if (!p || typeof p !== 'object') continue;
+    let index = Number.isFinite(p.colorIndex) ? Math.floor(p.colorIndex) : PARTICLE_COLORS.indexOf(p.color);
+    if (!Number.isFinite(index) || index < 0) index = 0;
+    p.colorIndex = index % palette.length;
+    p.color = palette[p.colorIndex];
+  }
+  field.theme = next;
+  return field;
+}
+
+// ---------------------------------------------------------------------------
 // Ступень O2: нити-созвездия, мягкие ореолы и шлейф, ударная волна по клику
 // и переключатель плотности частиц (Мало / Средне / Много).
 // ---------------------------------------------------------------------------
@@ -100,8 +168,13 @@ export function particleCountForQuality(quality) {
 }
 
 // Тёплые (золотые) частицы — первая половина палитры, холодные (лазурные) — вторая.
+// Ступень V2: цвета огненной темы «Драконье пламя» тоже считаются тёплыми.
 export function isWarmColor(color) {
-  return color === PARTICLE_COLORS[0] || color === PARTICLE_COLORS[1];
+  return (
+    color === PARTICLE_COLORS[0] ||
+    color === PARTICLE_COLORS[1] ||
+    DRAGONFIRE_COLORS.indexOf(color) >= 0
+  );
 }
 
 // Цвет нити: золото, если хотя бы один конец тёплый, иначе лазурь.
@@ -110,6 +183,13 @@ export function linkColorFor(a, b) {
   const first = a && typeof a === 'object' ? a.color : a;
   const second = b && typeof b === 'object' ? b.color : b;
   return isWarmColor(first) || isWarmColor(second) ? LINK_COLORS.gold : LINK_COLORS.azure;
+}
+
+// Ступень V2: цвет нити с учётом темы поля (у «Драконьего пламени» — огненный шов).
+export function linkColorForTheme(field, a, b) {
+  const theme = field && typeof field === 'object' && field.theme === 'dragonfire' ? 'dragonfire' : 'arcane';
+  if (theme === 'dragonfire') return DRAGONFIRE_LINK_COLOR;
+  return linkColorFor(a, b);
 }
 
 // Шаг времени в секундах: мусор/ноль/отрицательное → 0, слишком большой → MAX_STEP_MS.
@@ -158,10 +238,14 @@ export function createParticleField(options) {
   const width = positiveOr(o.width, DEFAULT_WIDTH);
   const height = positiveOr(o.height, DEFAULT_HEIGHT);
   const count = positiveInt(o.count, particleCountForQuality(o.quality));
+  // Ступень V2: палитра выбирается темой поля (по умолчанию — исходная arcane).
+  const theme = normalizeParticleTheme(o.theme);
+  const palette = PARTICLE_THEME_COLORS[theme];
   const rng = mulberry32(seed);
   const particles = [];
   for (let i = 0; i < count; i++) {
-    const color = PARTICLE_COLORS[Math.floor(rng() * PARTICLE_COLORS.length) % PARTICLE_COLORS.length];
+    const colorIndex = Math.floor(rng() * palette.length) % palette.length;
+    const color = palette[colorIndex];
     particles.push({
       x: rng() * width,
       y: rng() * height,
@@ -172,13 +256,14 @@ export function createParticleField(options) {
       alpha: 0.25 + rng() * 0.55, // базовая яркость
       twinkle: 0.5 + rng() * 1.6, // скорость мерцания, рад/с
       color,
+      colorIndex, // V2: индекс цвета в палитре — для смены темы без пересборки поля
       vx: 0, // O2: вектор скорости последнего шага (для шлейфа)
       vy: 0,
       pushX: 0, // O2: импульс ударной волны, затухает со временем
       pushY: 0,
     });
   }
-  return { seed, width, height, count, time: 0, particles, waves: [] };
+  return { seed, width, height, count, theme, time: 0, particles, waves: [] };
 }
 
 // Смена размера окна: частицы и кольца волн пропорционально переносятся в новый
@@ -412,7 +497,7 @@ export function drawLinks(ctx, field, pointer) {
           const fade = 1 - Math.sqrt(d2) / LINK_DISTANCE;
           const alpha = fade * LINK_MAX_ALPHA;
           if (alpha < LINK_MIN_ALPHA) continue;
-          ctx.strokeStyle = rgba(linkColorFor(p, q), alpha);
+          ctx.strokeStyle = rgba(linkColorForTheme(field, p, q), alpha);
           ctx.beginPath();
           ctx.moveTo(p.x, p.y);
           ctx.lineTo(q.x, q.y);
@@ -437,7 +522,7 @@ export function drawLinks(ctx, field, pointer) {
       const fade = 1 - Math.sqrt(d2) / CURSOR_LINK_DISTANCE;
       const alpha = fade * CURSOR_LINK_MAX_ALPHA;
       if (alpha < LINK_MIN_ALPHA) continue;
-      ctx.strokeStyle = rgba(linkColorFor(p, p), alpha);
+      ctx.strokeStyle = rgba(linkColorForTheme(field, p, p), alpha);
       ctx.beginPath();
       ctx.moveTo(pointer.x, pointer.y);
       ctx.lineTo(p.x, p.y);
@@ -466,7 +551,9 @@ export function drawWaves(ctx, field) {
     const progress = clamp(age / life, 0, 1);
     if (progress >= 1) continue;
     const radius = Math.max(1, progress * positiveOr(wave.radius, WAVE_RADIUS));
-    ctx.strokeStyle = rgba(WAVE_COLOR, (1 - progress) * WAVE_RING_ALPHA);
+    // Ступень V2: у огненной темы кольцо волны пламенное.
+    const waveColor = field.theme === 'dragonfire' ? DRAGONFIRE_WAVE_COLOR : WAVE_COLOR;
+    ctx.strokeStyle = rgba(waveColor, (1 - progress) * WAVE_RING_ALPHA);
     ctx.lineWidth = WAVE_RING_WIDTH;
     ctx.beginPath();
     ctx.arc(wave.x, wave.y, radius, 0, Math.PI * 2);

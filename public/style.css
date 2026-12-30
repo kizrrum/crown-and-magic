@@ -4319,24 +4319,40 @@ body.lobby-open #lobby,
   box-shadow: 0 0 0 2px rgba(242, 205, 108, 0.28);
 }
 
-/* Кнопка «🏆 Зал славы» в шапке лобби */
+/* Кнопка «🏆 Зал славы» в шапке лобби: тёмно-золотая палитра фэнтези-портала.
+   appearance/фон сбрасывают системный (белый) вид кнопки браузера. */
 .lobby-hall-btn {
   align-self: flex-start;
-  padding: 4px 9px;
-  font-size: 10px;
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 5px 11px;
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
   line-height: 1.2;
   white-space: nowrap;
-  color: #ffe39a;
-  background: rgba(24, 30, 24, 0.86);
+  color: #f2cd6c;
+  background: rgba(22, 28, 23, 0.9);
   border: 1px solid rgba(214, 164, 58, 0.55);
   border-radius: 999px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 2px 8px rgba(0, 0, 0, 0.35);
   cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
 }
 
 .lobby-hall-btn:hover {
-  background: rgba(214, 164, 58, 0.22);
   color: #fff4d2;
+  background: rgba(34, 42, 32, 0.95);
+  border-color: rgba(242, 205, 108, 0.85);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 0 12px rgba(242, 205, 108, 0.45),
+    0 0 24px rgba(214, 164, 58, 0.25);
+}
+
+.lobby-hall-btn:active {
+  transform: translateY(1px);
 }
 
 .lobby-hall-btn:focus-visible {
@@ -4555,6 +4571,205 @@ body.lobby-open #lobby,
 
   .profile-board-title {
     display: none;
+  }
+}
+
+/* ==========================================================================
+   Ступень V2 — визуальные награды «Зала славы»: тёмно-золотая кнопка
+   «🏆 Зал славы» и её кликабельность, королевская рамка и аура ранга на
+   бейдже профиля, тема частиц «Драконье пламя», перенос профиля по ID.
+   ========================================================================== */
+
+/* 1. Шапка лобби всегда выше фиксированной пилюли частиц: даже на низких окнах
+   кнопка «🏆 Зал славы» и бейдж профиля остаются кликабельными. */
+#lobby .lobby-head {
+  position: relative;
+  z-index: 6;
+}
+
+/* Кнопка «🏆 Зал славы» — та же тёмно-золотая палитра, но с усиленной
+   специфичностью: фон и цвета не перебьёт ни один системный стиль кнопки. */
+#lobby .lobby-hall-btn {
+  position: relative;
+  z-index: 2;
+  min-height: 24px;
+  color: #f2cd6c;
+  background: rgba(22, 28, 23, 0.9);
+  border: 1px solid rgba(214, 164, 58, 0.55);
+}
+
+#lobby .lobby-hall-btn:hover,
+#lobby .lobby-hall-btn:focus-visible {
+  color: #fff4d2;
+  background: rgba(34, 42, 32, 0.95);
+  border-color: rgba(242, 205, 108, 0.85);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 0 12px rgba(242, 205, 108, 0.45),
+    0 0 24px rgba(214, 164, 58, 0.25);
+  outline: none;
+}
+
+#lobby .lobby-hall-btn:focus-visible {
+  outline: 2px solid #f2cd6c;
+  outline-offset: 1px;
+}
+
+/* 2. Королевская рамка (winsTotal >= 1, Следопыт) и золотое свечение ранга
+   (winsTotal >= 3, Воевода и выше) на бейдже профиля в лобби. */
+#lobby .lobby-profile.has-rank-frame {
+  border-color: rgba(242, 205, 108, 0.85);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 227, 154, 0.22),
+    0 0 0 1px rgba(214, 164, 58, 0.55);
+}
+
+#lobby .lobby-profile.has-rank-frame .lobby-profile-emblem {
+  border-color: #f2cd6c;
+  box-shadow: inset 0 0 8px rgba(0, 0, 0, 0.5), 0 0 6px rgba(242, 205, 108, 0.5);
+}
+
+#lobby .lobby-profile.has-rank-aura {
+  border-color: #ffe39a;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 227, 154, 0.32),
+    0 0 0 1px rgba(242, 205, 108, 0.75),
+    0 0 16px rgba(242, 205, 108, 0.55);
+}
+
+#lobby .lobby-profile.has-rank-aura .lobby-profile-emblem {
+  border-color: #ffe39a;
+  box-shadow: inset 0 0 8px rgba(0, 0, 0, 0.45), 0 0 10px rgba(255, 227, 154, 0.75);
+}
+
+/* 3. Компактная кнопка темы частиц «Драконье пламя» — в одной пилюле с плотностью. */
+#lobby .lobby-particle-theme {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 2px;
+  padding: 3px 9px;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: 0.02em;
+  color: #f2cd6c;
+  background: rgba(22, 28, 23, 0.86);
+  border: 1px solid rgba(214, 164, 58, 0.5);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+#lobby .lobby-particle-theme:hover {
+  color: #fff4d2;
+  background: rgba(34, 42, 32, 0.95);
+  border-color: rgba(242, 205, 108, 0.8);
+  box-shadow: 0 0 14px rgba(242, 205, 108, 0.4);
+}
+
+#lobby .lobby-particle-theme:focus-visible {
+  outline: 2px solid #f2cd6c;
+  outline-offset: 2px;
+}
+
+#lobby .lobby-particle-theme[aria-pressed="true"] {
+  color: #ffd9a0;
+  background: linear-gradient(180deg, rgba(120, 48, 12, 0.95), rgba(58, 22, 6, 0.95));
+  border-color: rgba(255, 140, 43, 0.85);
+  box-shadow: 0 0 16px rgba(255, 122, 24, 0.5);
+}
+
+/* Замок: тема ещё не открыта достижением veteran_slayer. */
+#lobby .lobby-particle-theme.is-locked {
+  color: #9aa08f;
+  border-color: rgba(120, 128, 112, 0.4);
+  box-shadow: none;
+}
+
+#lobby .lobby-particle-theme.is-locked:hover {
+  color: #c8b98e;
+  border-color: rgba(214, 164, 58, 0.5);
+  box-shadow: none;
+}
+
+/* 4. Статус синхронизации и перенос профиля в окне «Зал славы». */
+.profile-sync-status {
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  color: #9aa08f;
+}
+
+.profile-sync-status[data-state="pending"] {
+  color: #f2cd6c;
+}
+
+.profile-sync-status[data-state="ready"] {
+  color: #9aa08f;
+}
+
+.profile-bind-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(214, 164, 58, 0.28);
+}
+
+.profile-bind-label {
+  font-size: 9.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #9aa08f;
+}
+
+.profile-bind-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.profile-bind-input {
+  flex: 1 1 170px;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+}
+
+.profile-bind-controls button {
+  padding: 5px 10px;
+  font-size: 11px;
+  color: #ffe39a;
+  background: rgba(30, 36, 30, 0.9);
+  border: 1px solid rgba(214, 164, 58, 0.5);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.profile-bind-controls button:hover {
+  background: rgba(214, 164, 58, 0.2);
+}
+
+.profile-bind-controls button:focus-visible {
+  outline: 2px solid #f2cd6c;
+  outline-offset: 1px;
+}
+
+/* На узких экранах кнопка темы остаётся в пилюле плотности и превращается в пиктограмму. */
+@media (max-width: 599px) {
+  #lobby .lobby-particles-switch {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  #lobby .lobby-particle-theme-label {
+    display: none;
+  }
+
+  #lobby .lobby-particle-theme {
+    padding: 3px 8px;
   }
 }
 

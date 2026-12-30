@@ -8,6 +8,11 @@ import { t } from './i18n.js';
 export const PROFILE_NAME_MAX_LENGTH = 20; // синхронно с MAX_NAME_LENGTH в server/profiles.js
 export const PROFILE_ID_STORAGE_KEY = 'cm:profile-id';
 export const PROFILE_LEADERBOARD_SIZE = 10; // синхронно с LEADERBOARD_SIZE в server/profiles.js
+// Ступень V2: перенос профиля по ключу, локальный кэш и визуальные награды ранга.
+export const PROFILE_ID_MAX_LENGTH = 64; // синхронно с MAX_PROFILE_ID_LENGTH в server/profiles.js
+export const PROFILE_CACHE_STORAGE_KEY = 'cm:profile-cache';
+export const PROFILE_RANK_FRAME_MIN_WINS = 1; // Следопыт и выше — золотая окантовка бейджа
+export const PROFILE_RANK_AURA_MIN_WINS = 3; // Воевода и выше — золотое свечение ранга
 
 // 8 каноничных достижений: id (как на сервере), иконка и ключи i18n.
 export const PROFILE_ACHIEVEMENTS = Object.freeze([
@@ -185,5 +190,88 @@ export function isProfileBackdropClick(target) {
 /** Escape закрывает окно «Зал славы». */
 export function isProfileEscape(event) {
   return Boolean(event && event.key === 'Escape');
+}
+
+// ---------------------------------------------------------------------------
+// Ступень V2: визуальные награды ранга, локальный кэш и перенос профиля по ключу
+// ---------------------------------------------------------------------------
+
+/**
+ * Визуальные награды ранга на бейдже профиля в лобби:
+ * winsTotal >= 1 (Следопыт) — золотая окантовка, winsTotal >= 3 (Воевода и выше) — свечение.
+ * @param {object|number} profileOrWins профиль или число побед
+ * @returns {{wins:number, tier:string, frame:boolean, aura:boolean}}
+ */
+export function profileRankEffects(profileOrWins) {
+  const raw =
+    profileOrWins && typeof profileOrWins === 'object' ? profileOrWins.winsTotal : profileOrWins;
+  const wins = Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
+  return {
+    wins,
+    tier: profileTitleForWins(wins).id,
+    frame: wins >= PROFILE_RANK_FRAME_MIN_WINS,
+    aura: wins >= PROFILE_RANK_AURA_MIN_WINS,
+  };
+}
+
+/**
+ * Идентификатор профиля из поля «Привязать ID с другого устройства»:
+ * та же нормализация, что и на сервере (без управляющих символов, trim, 1…64 знака).
+ * @param {string} value
+ * @returns {string|null} нормализованный id или null, если ввод не годится
+ */
+export function normalizeProfileIdInput(value) {
+  if (typeof value !== 'string') return null;
+  let out = '';
+  for (const ch of value) {
+    const code = ch.codePointAt(0);
+    if (code < 32 || code === 127) continue;
+    out += ch;
+  }
+  out = out.trim();
+  if (out === '' || out.length > PROFILE_ID_MAX_LENGTH) return null;
+  return out;
+}
+
+/** Снимок профиля и Топ-10 для локального кэша (только чтение при рендере). */
+export function profileCachePayload(profile, leaderboard) {
+  const p = profile && typeof profile === 'object' ? profile : null;
+  const board = Array.isArray(leaderboard) ? leaderboard : [];
+  if (!p && board.length === 0) return null;
+  return { profile: p, leaderboard: board };
+}
+
+/** Разбор локального кэша: битый/чужой JSON → null (окно работает без кэша). */
+export function profileCacheFromJson(text) {
+  if (typeof text !== 'string' || text.trim() === '') return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch (err) {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const profile =
+    parsed.profile && typeof parsed.profile === 'object' && !Array.isArray(parsed.profile)
+      ? parsed.profile
+      : null;
+  const leaderboard = Array.isArray(parsed.leaderboard) ? parsed.leaderboard : [];
+  return profileCachePayload(profile, leaderboard);
+}
+
+/** Сериализация кэша профиля (пустой кэш → пустая строка). */
+export function profileCacheToJson(profile, leaderboard) {
+  const payload = profileCachePayload(profile, leaderboard);
+  if (!payload) return '';
+  try {
+    return JSON.stringify(payload);
+  } catch (err) {
+    return '';
+  }
+}
+
+/** Строка статуса синхронизации в окне «Зал славы»: ожидание сервера или готово. */
+export function profileSyncStatusText(pending) {
+  return pending ? t('profile.syncing') : t('profile.synced');
 }
 
