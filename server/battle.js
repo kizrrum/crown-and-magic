@@ -1129,4 +1129,6 @@ module.exports = {
   chooseNeutralAction,
   damageAgainst,
   unitDefense,
+  // T1: достижимые клетки для отхода стрелков в ИИ сложности hard (аддитивно)
+  reachableCells,
 };

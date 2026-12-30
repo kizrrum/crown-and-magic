@@ -24,7 +24,8 @@ const BOT_PLAYER_ID = ai.AI_PLAYER_ID; // 'p2'
  *
  * @param {object} state - GameState
  * @param {string} [playerId] - сторона бота ('p2')
- * @param {{ battleRules?: 'base' | 'm1' }} [options] - M1: профиль создаваемых боёв
+ * @param {{ battleRules?: 'base' | 'm1', difficulty?: 'easy' | 'normal' | 'hard' }} [options] -
+ *   M1: профиль создаваемых боёв; T1: difficulty — профиль сложности (по умолчанию 'easy')
  * @returns {{ ok: boolean, events: object[], reason?: string }}
  */
 function advanceBotTurn(state, playerId = BOT_PLAYER_ID, options = {}) {
@@ -64,8 +65,9 @@ function advanceBotTurn(state, playerId = BOT_PLAYER_ID, options = {}) {
   }
 
   // 2) Бой: бот отыгрывает свою боевую фазу (юниты бота + нейтралы).
+  // T1: options (battleRules/difficulty) пробрасываются в боевую фазу.
   if (state.phase === 'battle') {
-    const res = ai.runAiBattlePhase(state.battle, playerId);
+    const res = ai.runAiBattlePhase(state.battle, playerId, options);
     if (!res.ok) {
       return { ok: false, reason: res.reason, events: [] };
     }

@@ -21,6 +21,9 @@ const {
   unitStats,
   SPELLS,
   hasMageGuildInBattle,
+  effectiveRange,
+  isBlockedInMelee,
+  reachableCells,
 } = require('./battle');
 
 const {
@@ -79,6 +82,88 @@ const AI_BFS_DIRECTIONS = [
   { dx: -1, dy: 0 },
   { dx: 1, dy: 0 },
 ];
+
+// ---------------------------------------------------------------------------
+// Ступень T1: три уровня сложности ИИ (easy / normal / hard)
+// ---------------------------------------------------------------------------
+// Сложность передаётся необязательным аргументом difficulty (или полем options.difficulty)
+// в chooseAiAdventureAction, runAiAdventureTurn, chooseAiAction, runAiBattleTurn,
+// runAiBattlePhase и advanceBotTurn. Без сложности (или с незнакомым значением)
+// используется 'easy' — поведение модуля остаётся байт-в-байт прежним.
+const AI_DIFFICULTIES = Object.freeze({
+  EASY: 'easy',
+  NORMAL: 'normal',
+  HARD: 'hard',
+});
+const AI_DEFAULT_DIFFICULTY = AI_DIFFICULTIES.EASY;
+
+// Множитель в проверке «идти на монстра»: factor × monsterPower <= armyPower.
+// easy — прежнее правило I2 (2 × monsterPower), normal — смелее, hard — почти на равных.
+const AI_MONSTER_AGGRESSION = Object.freeze({
+  easy: 2,
+  normal: 1.35,
+  hard: 1.1,
+});
+
+// normal/hard: сундук «Опыт» берём, пока герой младше 3 уровня и есть на что нанимать войско.
+const AI_NORMAL_CHEST_HERO_LEVEL_LIMIT = 3;
+const AI_NORMAL_CHEST_GOLD_MIN = RECRUIT_PIKEMAN_COST;
+
+// Приоритет навыков при level_up (выбор строго внутри options, предложенных движком).
+const AI_SKILL_PRIORITY = Object.freeze({
+  normal: Object.freeze(['offense', 'logistics']),
+  hard: Object.freeze(['offense', 'logistics', 'wisdom', 'leadership']),
+});
+
+// T1 (бой): дальнобойные и магические типы врага — приоритетная цель для normal.
+const AI_RANGED_TYPES = Object.freeze(['mage', 'archer']);
+
+// T1 (бой, hard): при мане >= 5 бот бьёт магией по самому опасному стеку врага,
+// даже если заклинание не убивает стек целиком.
+const AI_HARD_SPELL_MIN_MANA = 5;
+
+// T1 (бой, hard): лимит отходов стрелков за один бой. Отход — полный ход отряда, а враг с
+// той же скоростью снова сближается; без лимита бот бесконечно «кайтил» бы (auto_play_loop).
+// Счётчик ленивый: battle.aiRetreats появляется только после первого отхода (как battle.m1).
+const AI_HARD_MAX_RETREATS = 2;
+
+// T1 (карта, hard): оценка цели = ценность − AI_HARD_DISTANCE_WEIGHT × шаги BFS.
+// Герой игрока становится целью только после зачистки своей половины карты.
+const AI_HARD_TARGET_VALUES = Object.freeze({
+  chest: 60,
+  mine: 55,
+  shrine: 45,
+  monster: 30,
+  hero: 100,
+});
+const AI_HARD_DISTANCE_WEIGHT = 3;
+
+// Нормализация сложности: 'normal' / 'hard' как есть, всё остальное (включая отсутствие
+// значения, мусор и объект options) — 'easy'.
+function normalizeDifficulty(value) {
+  const raw = value && typeof value === 'object' ? value.difficulty : value;
+  if (raw === AI_DIFFICULTIES.NORMAL || raw === AI_DIFFICULTIES.HARD) return raw;
+  return AI_DEFAULT_DIFFICULTY;
+}
+
+// Порог агрессии против монстров для профиля (неизвестный профиль → как easy).
+function monsterAggressionOf(difficulty) {
+  const key = normalizeDifficulty(difficulty);
+  const factor = AI_MONSTER_AGGRESSION[key];
+  return Number.isFinite(factor) ? factor : AI_MONSTER_AGGRESSION.easy;
+}
+
+// Дальность/скорость юнита в бою: поле самого юнита (после normalizeBattle),
+// иначе — значение из единой таблицы юнитов server/battle.js.
+function unitRangeValue(unit) {
+  if (unit && Number.isInteger(unit.range)) return unit.range;
+  return unitStats(unit ? unit.type : undefined).range;
+}
+
+function unitMoveValue(unit) {
+  if (unit && Number.isInteger(unit.moveRange)) return unit.moveRange;
+  return unitStats(unit ? unit.type : undefined).moveRange;
+}
 
 function manhattan(a, b) {
   return Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
@@ -164,6 +249,147 @@ function pickHasteTarget(cur, allies) {
   })[0];
 }
 
+// T1 (normal): «Ускорение» на сильный ближний стек (range <= 1), который ещё не ходил.
+// Приоритет: больше силы стека, затем меньшая инициатива, затем меньший id.
+function pickStrongMeleeHasteTarget(cur, allies) {
+  const ready = allies.filter(
+    (u) =>
+      u.id !== cur.id &&
+      u.hasted !== true &&
+      u.hasActed !== true &&
+      u.hasMoved !== true &&
+      unitRangeValue(u) <= 1
+  );
+  if (ready.length === 0) return null;
+  return [...ready].sort((a, b) => {
+    const pa = stackPower(a);
+    const pb = stackPower(b);
+    if (pa !== pb) return pb - pa;
+    const ia = Number.isInteger(a.initiative) ? a.initiative : 0;
+    const ib = Number.isInteger(b.initiative) ? b.initiative : 0;
+    if (ia !== ib) return ia - ib;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  })[0];
+}
+
+// T1 (hard): самый опасный вражеский стек — по силе стека, затем ближе, затем меньший id.
+function pickMostDangerousEnemy(cur, enemies) {
+  if (!Array.isArray(enemies) || enemies.length === 0) return null;
+  return [...enemies].sort((a, b) => {
+    const pa = stackPower(a);
+    const pb = stackPower(b);
+    if (pa !== pb) return pb - pa;
+    const da = manhattan(cur.pos, a.pos);
+    const db = manhattan(cur.pos, b.pos);
+    if (da !== db) return da - db;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  })[0];
+}
+
+// T1 (normal): приоритет атак по дальнобойным/магическим отрядам врага (mage/archer),
+// затем добиваемые, затем меньший стек, ближе, меньший id.
+function pickNormalAttackTarget(cur, inRange) {
+  return [...inRange].sort((a, b) => {
+    const ra = AI_RANGED_TYPES.includes(a.type) ? 0 : 1;
+    const rb = AI_RANGED_TYPES.includes(b.type) ? 0 : 1;
+    if (ra !== rb) return ra - rb;
+    const ka = damageAgainst(cur, a, attacksAtHalfStrength(cur, a)) >= a.count ? 0 : 1;
+    const kb = damageAgainst(cur, b, attacksAtHalfStrength(cur, b)) >= b.count ? 0 : 1;
+    if (ka !== kb) return ka - kb;
+    if (a.count !== b.count) return a.count - b.count;
+    const da = manhattan(cur.pos, a.pos);
+    const db = manhattan(cur.pos, b.pos);
+    if (da !== db) return da - db;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  })[0];
+}
+
+// T1 (hard): слабейший из ещё не ходивших стеков бота — им бот «снимает» ответный удар врага.
+// Один стек в отряде всегда считается слабейшим.
+function isWeakestReadyStack(battle, cur) {
+  const ready = battle.units.filter((u) => u.owner === cur.owner && u.hasActed !== true);
+  if (ready.length <= 1) return true;
+  const power = stackPower(cur);
+  return ready.every((u) => stackPower(u) >= power);
+}
+
+// T1 (hard): выбор цели атаки среди врагов в радиусе действия.
+// «Безопасные» удары (добивание, цель уже ответила в этом раунде, удар с дистанции >= 2
+// без ответного удара) предпочитаются ответным; слабейший не ходивший стек бота наоборот
+// первым снимает ответный удар «свежего» ближнего врага. Внутри пула: добиваемые, меньше
+// наших потерь от ответа, опаснее враг, меньше стек, ближе, меньший id.
+function pickHardAttackTarget(battle, cur, inRange) {
+  const scored = inRange.map((enemy) => {
+    const dist = manhattan(cur.pos, enemy.pos);
+    const kills = damageAgainst(cur, enemy, attacksAtHalfStrength(cur, enemy)) >= enemy.count;
+    const retaliates = dist === 1 && enemy.retaliated !== true && !kills;
+    const ourLoss = retaliates
+      ? damageAgainst(enemy, cur, attacksAtHalfStrength(enemy, cur))
+      : 0;
+    return { enemy, kills, safe: !retaliates, ourLoss, danger: stackPower(enemy), dist };
+  });
+
+  const safe = scored.filter((item) => item.safe);
+  const fresh = scored.filter((item) => !item.safe);
+  const preferSoak = isWeakestReadyStack(battle, cur) && fresh.length > 0;
+  const pool = preferSoak ? fresh : safe.length > 0 ? safe : scored;
+
+  return [...pool].sort((a, b) => {
+    if (a.kills !== b.kills) return a.kills ? -1 : 1;
+    if (a.ourLoss !== b.ourLoss) return a.ourLoss - b.ourLoss;
+    if (a.danger !== b.danger) return b.danger - a.danger;
+    if (a.enemy.count !== b.enemy.count) return a.enemy.count - b.enemy.count;
+    if (a.dist !== b.dist) return a.dist - b.dist;
+    return a.enemy.id < b.enemy.id ? -1 : a.enemy.id > b.enemy.id ? 1 : 0;
+  })[0].enemy;
+}
+
+// T1 (hard): отход стрелка, заблокированного в ближнем бою. «Оторваться» = уйти на клетку,
+// до которой ни один враг не дотянется следующим ходом (дистанция > его moveRange): иначе
+// враг снова сблизится и бот зациклит отходы (auto_play_loop). Предпочтение — клетки, с
+// которых стрелок сможет стрелять (дистанция <= дальности), затем больше дистанция,
+// меньше шагов, меньшие x и y. Нет такой клетки — null (стрелок бьёт вплотную вполсилы).
+function pickRetreatCell(battle, cur, enemies) {
+  if (!battle || !battle.grid || !(unitRangeValue(cur) > 1)) return null;
+  if (!isBlockedInMelee(battle, cur)) return null;
+  const range = unitRangeValue(cur);
+  const cells = reachableCells(battle, cur, unitMoveValue(cur));
+  let best = null;
+  for (const cell of cells) {
+    const dist = nearestEnemyDistance(cell.pos, enemies);
+    if (dist < 2) continue;
+    const outOfReach = enemies.every((e) => manhattan(cell.pos, e.pos) > unitMoveValue(e));
+    if (!outOfReach) continue;
+    const canShoot = dist <= range ? 0 : 1;
+    const better =
+      best === null ||
+      canShoot < best.canShoot ||
+      (canShoot === best.canShoot && dist > best.dist) ||
+      (canShoot === best.canShoot && dist === best.dist && cell.steps < best.steps) ||
+      (canShoot === best.canShoot &&
+        dist === best.dist &&
+        cell.steps === best.steps &&
+        (cell.pos.x < best.pos.x || (cell.pos.x === best.pos.x && cell.pos.y < best.pos.y)));
+    if (better) {
+      best = { pos: cell.pos, steps: cell.steps, dist, canShoot };
+    }
+  }
+  return best ? best.pos : null;
+}
+
+// T1 (normal/hard): базовая атака профиля — свой выбор цели среди врагов в радиусе действия;
+// если в радиусе никого нет — прежняя эвристика нейтралов (BFS-сближение / wait).
+function profileBaseAction(battle, cur, enemies, difficulty) {
+  const range = effectiveRange(battle, cur);
+  const inRange = enemies.filter((e) => manhattan(cur.pos, e.pos) <= range);
+  if (inRange.length === 0) return chooseNeutralAction(battle, cur);
+  const target =
+    difficulty === AI_DIFFICULTIES.HARD
+      ? pickHardAttackTarget(battle, cur, inRange)
+      : pickNormalAttackTarget(cur, inRange);
+  return { type: 'attack', unitId: cur.id, targetId: target.id };
+}
+
 // Базовая эвристика уже добивает цель обычной атакой? Тогда ману не тратим.
 function baseKillsTarget(battle, cur, action) {
   if (!action || action.type !== 'attack') return false;
@@ -173,22 +399,41 @@ function baseKillsTarget(battle, cur, action) {
 }
 
 // Выбор действия для текущего юнита стороны бота (чистая функция, вход не мутируется).
-// Порядок правил:
+// Порядок правил (easy — прежний, без изменений):
 //   1) врагов нет -> wait;
-//   2) базовая эвристика нейтралов (атака в радиусе / BFS-сближение / wait);
-//   3) атака уже добивает цель — атакуем, ману не тратим;
-//   4) lightning по врагу с 4..6 существами (только при Гильдии магов и достаточной мане);
-//   5) fireball по врагу с count <= damage (если маны хватает);
-//   6) heal по раненому своему стеку (если маны хватает);
-//   7) haste на ещё не ходивший союзный стек без ускорения (только при Гильдии магов);
-//   8) иначе базовое действие; wait при враге в 1-2 клетках заменяется на defend.
-function chooseAiAction(battle, cur) {
+//   2) hard: заблокированный в ближнем бою стрелок отходит на безопасную клетку (move);
+//   3) базовая эвристика: easy — chooseNeutralAction, normal/hard — свой выбор цели в радиусе;
+//   4) атака уже добивает цель — атакуем, ману не тратим;
+//   5) hard при мане >= 5: lightning (при гильдии) / fireball по самому опасному стеку врага
+//      даже без добивания;
+//   6) lightning по врагу с 4..6 существами (только при Гильдии магов и достаточной мане);
+//   7) fireball по врагу с count <= damage (если маны хватает);
+//   8) heal по раненому своему стеку (если маны хватает);
+//   9) haste: normal — на сильный ближний стек, easy/hard — на не ходивший стек с меньшей
+//      инициативой (только при Гильдии магов);
+//  10) иначе базовое действие; wait при враге в 1-2 клетках заменяется на defend.
+// T1: options.allowRetreat = false запрещает отход стрелка (лимит отходов за бой).
+function chooseAiAction(battle, cur, difficulty = AI_DEFAULT_DIFFICULTY, options = {}) {
+  const key = normalizeDifficulty(difficulty);
   const enemies = battle.units.filter((u) => u.owner !== cur.owner);
   if (enemies.length === 0) {
     return { type: 'wait', unitId: cur.id };
   }
 
-  const base = chooseNeutralAction(battle, cur);
+  // T1 (hard): при угрозе ближнего боя стрелок отводится на безопасную клетку.
+  // Лимит отходов за бой (options.allowRetreat) выставляет runAiBattleTurn.
+  const allowRetreat = !options || options.allowRetreat !== false;
+  if (key === AI_DIFFICULTIES.HARD && allowRetreat) {
+    const retreatTo = pickRetreatCell(battle, cur, enemies);
+    if (retreatTo) {
+      return { type: 'move', unitId: cur.id, to: { x: retreatTo.x, y: retreatTo.y } };
+    }
+  }
+
+  const base =
+    key === AI_DIFFICULTIES.EASY
+      ? chooseNeutralAction(battle, cur)
+      : profileBaseAction(battle, cur, enemies, key);
 
   if (baseKillsTarget(battle, cur, base)) {
     return base;
@@ -196,6 +441,19 @@ function chooseAiAction(battle, cur) {
 
   const mana = sideMana(battle, cur.owner);
   const hasGuild = hasMageGuildInBattle(battle, cur.owner);
+
+  // T1 (hard): магия по самому опасному стеку врага, даже если не убивает его целиком.
+  if (key === AI_DIFFICULTIES.HARD && mana >= AI_HARD_SPELL_MIN_MANA) {
+    const target = pickMostDangerousEnemy(cur, enemies);
+    if (target) {
+      if (hasGuild && mana >= SPELLS.lightning.cost) {
+        return { type: 'spell', unitId: cur.id, spell: 'lightning', targetId: target.id };
+      }
+      if (mana >= SPELLS.fireball.cost) {
+        return { type: 'spell', unitId: cur.id, spell: 'fireball', targetId: target.id };
+      }
+    }
+  }
 
   if (hasGuild && mana >= SPELLS.lightning.cost) {
     const target = pickLightningTarget(cur, enemies);
@@ -221,7 +479,10 @@ function chooseAiAction(battle, cur) {
 
   if (hasGuild && mana >= SPELLS.haste.cost) {
     const allies = battle.units.filter((u) => u.owner === cur.owner);
-    const target = pickHasteTarget(cur, allies);
+    const target =
+      key === AI_DIFFICULTIES.NORMAL
+        ? pickStrongMeleeHasteTarget(cur, allies)
+        : pickHasteTarget(cur, allies);
     if (target) {
       return { type: 'spell', unitId: cur.id, spell: 'haste', targetId: target.id };
     }
@@ -243,13 +504,16 @@ function chooseAiAction(battle, cur) {
 // Возвращает { ok, battle, actions, ended? } — как autoPlayNeutral в server/battle.js:
 //   actions — применённые действия в порядке исполнения (для клиентских анимаций);
 //   ended присутствует только при завершённом бое ('attacker_wins' | 'defender_wins').
-function runAiBattleTurn(battle, playerId = AI_PLAYER_ID) {
+// T1: options.difficulty ('easy' | 'normal' | 'hard', по умолчанию 'easy').
+function runAiBattleTurn(battle, playerId = AI_PLAYER_ID, options = {}) {
   if (!battle) {
     return { ok: true, battle, actions: [] };
   }
 
+  const difficulty = normalizeDifficulty(options && options.difficulty);
   let current = normalizeBattle(battle);
   const actions = [];
+  let retreats = Number.isInteger(current.aiRetreats) ? current.aiRetreats : 0;
 
   for (let iteration = 0; iteration < MAX_AI_STEPS; iteration++) {
     const cur = current.units.find((u) => u.id === current.currentUnitId);
@@ -259,7 +523,11 @@ function runAiBattleTurn(battle, playerId = AI_PLAYER_ID) {
       return { ok: true, battle: current, actions };
     }
 
-    const action = chooseAiAction(current, cur);
+    // T1 (hard): отход стрелка ограничен AI_HARD_MAX_RETREATS на бой (антизацикливание).
+    const wasBlocked = difficulty === AI_DIFFICULTIES.HARD && isBlockedInMelee(current, cur);
+    const action = chooseAiAction(current, cur, difficulty, {
+      allowRetreat: retreats < AI_HARD_MAX_RETREATS,
+    });
     const result = applyBattleAction(current, playerId, action);
 
     if (!result.ok) {
@@ -268,6 +536,11 @@ function runAiBattleTurn(battle, playerId = AI_PLAYER_ID) {
 
     actions.push(result.action || action);
     current = result.battle;
+
+    if (wasBlocked && action.type === 'move') {
+      retreats += 1;
+      current.aiRetreats = retreats;
+    }
 
     if (result.ended) {
       return { ok: true, battle: current, actions, ended: result.ended };
@@ -389,9 +662,10 @@ function targetReach(state, bfs, x, y) {
 // Цели по классам приоритета (первый непустой класс побеждает):
 //   1) chest — сундук; 2) mine — ничья или чужая шахта;
 //   3) shrine — непосещённое святилище, пока герою есть что получить (M2);
-//   4) monster — слабый монстр (2 × monsterPower <= armyPower, охрана не пустая);
+//   4) monster — слабый монстр (factor × monsterPower <= armyPower, охрана не пустая),
+//      где factor — порог агрессии профиля сложности T1 (easy 2, normal 1.35, hard 1.1);
 //   5) hero — герой соперника. Цели на лесу игнорируются (туда нельзя встать).
-function collectTargets(state, playerId) {
+function collectTargets(state, playerId, difficulty = AI_DEFAULT_DIFFICULTY) {
   const width = state.map.width;
   const height = state.map.height;
   const player = state.players.find((p) => p && p.id === playerId);
@@ -399,6 +673,7 @@ function collectTargets(state, playerId) {
   const otherPlayer = state.players.find((p) => p.id !== playerId);
   const otherHeroPos = otherPlayer && otherPlayer.hero ? otherPlayer.hero.pos : null;
   const power = armyPower(state, playerId);
+  const aggression = monsterAggressionOf(difficulty);
   const canGainArtifact = ARTIFACT_IDS.some((id) => !heroHasArtifact(hero, id));
 
   const chests = [];
@@ -424,7 +699,7 @@ function collectTargets(state, playerId) {
         shrines.push({ x, y, index });
       } else if (tile.object === 'monster') {
         const mp = monsterPower(tile.monster);
-        if (mp > 0 && 2 * mp <= power) {
+        if (mp > 0 && aggression * mp <= power) {
           monsters.push({ x, y, index });
         }
       }
@@ -453,9 +728,93 @@ function collectTargets(state, playerId) {
   return [chests, mines, shrines, monsters, heroes];
 }
 
+// T1 (hard): «своя половина» карты — левая для p1 (x < width/2), правая для остальных сторон.
+function isOnOwnHalf(state, playerId, x) {
+  const half = Math.floor(state.map.width / 2);
+  return playerId === 'p1' ? x < half : x >= half;
+}
+
+// T1 (hard): кандидат цели со счётом = ценность − 3 × шаги BFS (недостижимая цель → null).
+function hardCandidate(state, bfs, target, value) {
+  const reach = targetReach(state, bfs, target.x, target.y);
+  if (!Number.isFinite(reach.distance)) return null;
+  return {
+    x: target.x,
+    y: target.y,
+    index: target.index,
+    distance: reach.distance,
+    entryIndex: reach.entryIndex,
+    score: value - AI_HARD_DISTANCE_WEIGHT * reach.distance,
+  };
+}
+
+// Лучший кандидат: больше счёт, затем меньше дистанция, затем меньший индекс тайла.
+function bestHardCandidate(candidates) {
+  let best = null;
+  for (const candidate of candidates) {
+    const better =
+      best === null ||
+      candidate.score > best.score ||
+      (candidate.score === best.score && candidate.distance < best.distance) ||
+      (candidate.score === best.score &&
+        candidate.distance === best.distance &&
+        candidate.index < best.index);
+    if (better) best = candidate;
+  }
+  return best;
+}
+
+// T1 (hard): оценка целей вместо жёсткого порядка классов — score = ценность − 3 × шаги BFS
+// (сундуки, шахты, святилища и слабые монстры в одном пуле). После зачистки своей половины
+// (нет ни одной такой цели при x своей половины) бот целенаправленно идёт на героя игрока;
+// если целей нет вовсе — тоже идёт на героя.
+function chooseHardAdventureTarget(state, playerId, bfs) {
+  const [chests, mines, shrines, monsters, heroes] = collectTargets(
+    state,
+    playerId,
+    AI_DIFFICULTIES.HARD
+  );
+  const ownHalfClear = ![...chests, ...mines, ...shrines, ...monsters].some((target) =>
+    isOnOwnHalf(state, playerId, target.x)
+  );
+  const heroValue = AI_HARD_TARGET_VALUES.hero;
+
+  if (ownHalfClear) {
+    const heroTarget = bestHardCandidate(
+      heroes.map((target) => hardCandidate(state, bfs, target, heroValue)).filter(Boolean)
+    );
+    if (heroTarget) return heroTarget;
+  }
+
+  const groups = [
+    [chests, AI_HARD_TARGET_VALUES.chest],
+    [mines, AI_HARD_TARGET_VALUES.mine],
+    [shrines, AI_HARD_TARGET_VALUES.shrine],
+    [monsters, AI_HARD_TARGET_VALUES.monster],
+  ];
+  const scored = [];
+  for (const [group, value] of groups) {
+    for (const target of group) {
+      const candidate = hardCandidate(state, bfs, target, value);
+      if (candidate) scored.push(candidate);
+    }
+  }
+  const best = bestHardCandidate(scored);
+  if (best) return best;
+
+  return bestHardCandidate(
+    heroes.map((target) => hardCandidate(state, bfs, target, heroValue)).filter(Boolean)
+  );
+}
+
 // Ближайшая цель по классам: минимальная дистанция BFS, при равенстве — меньший индекс тайла.
-function chooseAdventureTarget(state, playerId, bfs) {
-  for (const group of collectTargets(state, playerId)) {
+// T1: для hard — единый скоринг «ценность − 3 × дистанция» (см. chooseHardAdventureTarget).
+function chooseAdventureTarget(state, playerId, bfs, difficulty = AI_DEFAULT_DIFFICULTY) {
+  const key = normalizeDifficulty(difficulty);
+  if (key === AI_DIFFICULTIES.HARD) {
+    return chooseHardAdventureTarget(state, playerId, bfs);
+  }
+  for (const group of collectTargets(state, playerId, key)) {
     let best = null;
     for (const target of group) {
       const reach = targetReach(state, bfs, target.x, target.y);
@@ -518,6 +877,38 @@ function pathDestination(state, bfs, target, budget) {
   return { x: index % state.map.width, y: Math.floor(index / state.map.width) };
 }
 
+// T1: приз сундука по профилю. easy — прежнее правило I2 (золото < 200 → 'gold', иначе 'level').
+// normal/hard: 'level' (опыт), пока уровень героя < 3 и золота хватает хотя бы на минимальный
+// найм (RECRUIT_PIKEMAN_COST); иначе — прежнее правило.
+function pickChestReward(player, difficulty = AI_DEFAULT_DIFFICULTY) {
+  const key = normalizeDifficulty(difficulty);
+  if (key !== AI_DIFFICULTIES.EASY) {
+    const hero = player && player.hero ? player.hero : null;
+    const level = hero && Number.isInteger(hero.level) && hero.level >= 1 ? hero.level : 1;
+    const gold = player && Number.isFinite(player.gold) ? player.gold : 0;
+    if (level < AI_NORMAL_CHEST_HERO_LEVEL_LIMIT && gold >= AI_NORMAL_CHEST_GOLD_MIN) {
+      return 'level';
+    }
+  }
+  return player.gold < AI_CHEST_GOLD_THRESHOLD ? 'gold' : 'level';
+}
+
+// T1: навык при level_up по профилю (строго из options, предложенных движком):
+// easy — первый вариант; normal — offense → logistics; hard — offense → logistics → wisdom →
+// leadership; если ни один приоритетный навык не предложен — первый вариант.
+function pickSkillForDifficulty(options, difficulty = AI_DEFAULT_DIFFICULTY) {
+  const list = Array.isArray(options) ? options : [];
+  if (list.length === 0) return null;
+  const key = normalizeDifficulty(difficulty);
+  const order = AI_SKILL_PRIORITY[key];
+  if (Array.isArray(order)) {
+    for (const skill of order) {
+      if (list.includes(skill)) return skill;
+    }
+  }
+  return list[0];
+}
+
 /**
  * Ступень I2: следующее действие бота на карте приключений (чистая функция).
  * Приоритеты:
@@ -537,8 +928,9 @@ function pathDestination(state, bfs, target, budget) {
  *
  * @param {object} state - GameState
  * @param {string} [playerId] - сторона бота ('p2')
- * @param {{ allowMageGuild?: boolean }} [options] - allowMageGuild: false запрещает
- *   постройку гильдии в этом вызове (runAiAdventureTurn передаёт его после первого действия хода)
+ * @param {{ allowMageGuild?: boolean, difficulty?: 'easy' | 'normal' | 'hard' }} [options] -
+ *   allowMageGuild: false запрещает постройку гильдии в этом вызове (runAiAdventureTurn передаёт
+ *   его после первого действия хода); difficulty (T1) — профиль сложности, по умолчанию 'easy'
  * @returns {object} действие карты
  */
 function chooseAiAdventureAction(state, playerId = AI_PLAYER_ID, options = {}) {
@@ -551,19 +943,18 @@ function chooseAiAdventureAction(state, playerId = AI_PLAYER_ID, options = {}) {
     return { type: 'end_turn' };
   }
 
+  const difficulty = normalizeDifficulty(options && options.difficulty);
+
   // 1) Приз открытого сундука или выбор навыка при повышении уровня.
   if (state.pendingReward) {
     if (state.pendingReward.playerId === playerId) {
-      // S1: бот детерминированно берёт первый доступный навык из options.
+      // S1/T1: бот берёт навык из options по приоритету профиля (easy — первый вариант).
       if (state.pendingReward.type === 'level_up') {
-        const options = Array.isArray(state.pendingReward.options)
-          ? state.pendingReward.options
-          : [];
-        if (options.length > 0) return { type: 'choose_skill', skill: options[0] };
+        const skill = pickSkillForDifficulty(state.pendingReward.options, difficulty);
+        if (skill) return { type: 'choose_skill', skill };
         return { type: 'end_turn' };
       }
-      const reward = player.gold < AI_CHEST_GOLD_THRESHOLD ? 'gold' : 'level';
-      return { type: 'choose_chest_reward', reward };
+      return { type: 'choose_chest_reward', reward: pickChestReward(player, difficulty) };
     }
     // Чужой приз: легального действия у бота нет (движок отклонит прочие причиной reward_pending).
     return { type: 'end_turn' };
@@ -611,7 +1002,7 @@ function chooseAiAdventureAction(state, playerId = AI_PLAYER_ID, options = {}) {
   const otherHeroPos = otherPlayer && otherPlayer.hero ? otherPlayer.hero.pos : null;
   const start = player.hero.pos;
   const bfs = bfsFrom(state, start, otherHeroPos);
-  const target = chooseAdventureTarget(state, playerId, bfs);
+  const target = chooseAdventureTarget(state, playerId, bfs, difficulty);
   if (!target) {
     return { type: 'end_turn' };
   }
@@ -632,9 +1023,10 @@ function chooseAiAdventureAction(state, playerId = AI_PLAYER_ID, options = {}) {
  *
  * @param {object} battle - BattleState
  * @param {string} [playerId] - сторона бота ('p2')
+ * @param {{ difficulty?: 'easy' | 'normal' | 'hard' }} [options] - T1: профиль сложности
  * @returns {{ ok: boolean, battle?: object, actions?: object[], ended?: string, reason?: string }}
  */
-function runAiBattlePhase(battle, playerId = AI_PLAYER_ID) {
+function runAiBattlePhase(battle, playerId = AI_PLAYER_ID, options = {}) {
   if (!battle) {
     return { ok: true, battle, actions: [] };
   }
@@ -653,7 +1045,7 @@ function runAiBattlePhase(battle, playerId = AI_PLAYER_ID) {
     }
 
     if (cur.owner === playerId) {
-      const res = runAiBattleTurn(current, playerId);
+      const res = runAiBattleTurn(current, playerId, options);
       if (!res.ok) {
         return { ok: false, reason: res.reason };
       }
@@ -694,7 +1086,8 @@ function runAiBattlePhase(battle, playerId = AI_PLAYER_ID) {
  *
  * @param {object} state - GameState
  * @param {string} [playerId] - сторона бота ('p2')
- * @param {{ battleRules?: 'base' | 'm1' }} [options] - M1: профиль создаваемых боёв
+ * @param {{ battleRules?: 'base' | 'm1', difficulty?: 'easy' | 'normal' | 'hard' }} [options] -
+ *   M1: профиль создаваемых боёв; T1: difficulty — профиль сложности (по умолчанию 'easy')
  * @returns {{ ok: boolean, state?: object, actions?: object[], reason?: string }}
  */
 function runAiAdventureTurn(state, playerId = AI_PLAYER_ID, options = {}) {
@@ -702,6 +1095,7 @@ function runAiAdventureTurn(state, playerId = AI_PLAYER_ID, options = {}) {
     return { ok: true, state, actions: [] };
   }
 
+  const difficulty = normalizeDifficulty(options && options.difficulty);
   let current = state;
   const actions = [];
 
@@ -709,6 +1103,7 @@ function runAiAdventureTurn(state, playerId = AI_PLAYER_ID, options = {}) {
     // M3: гильдию бот строит только первым действием хода (см. chooseAiAdventureAction).
     const action = chooseAiAdventureAction(current, playerId, {
       allowMageGuild: actions.length === 0,
+      difficulty,
     });
     const result = applyAction(current, playerId, action, options);
 
@@ -750,4 +1145,19 @@ module.exports = {
   chooseAiAdventureAction,
   runAiBattlePhase,
   runAiAdventureTurn,
+  // ступень T1: три уровня сложности ИИ (easy / normal / hard)
+  AI_DIFFICULTIES,
+  AI_DEFAULT_DIFFICULTY,
+  normalizeDifficulty,
+  AI_MONSTER_AGGRESSION,
+  AI_NORMAL_CHEST_HERO_LEVEL_LIMIT,
+  AI_NORMAL_CHEST_GOLD_MIN,
+  AI_SKILL_PRIORITY,
+  AI_RANGED_TYPES,
+  AI_HARD_SPELL_MIN_MANA,
+  AI_HARD_MAX_RETREATS,
+  AI_HARD_TARGET_VALUES,
+  AI_HARD_DISTANCE_WEIGHT,
+  pickChestReward,
+  pickSkillForDifficulty,
 };
