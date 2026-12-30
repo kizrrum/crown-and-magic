@@ -34,9 +34,19 @@
     <div id="battle-banner" class="battle-banner" style="display:none"></div>
 
     <section id="lobby" class="panel lobby-panel" aria-label="Лобби">
-      <div class="lobby-hero">
-        <h2>Crown &amp; Magic — лобби</h2>
-        <p class="lobby-subtitle">Соберите армию и завоюйте корону</p>
+      <!-- Ступень T3: компактная шапка лобби — заголовок слева, профиль (герб/ник/уровень) справа -->
+      <div class="lobby-head">
+        <div class="lobby-hero">
+          <h2>Crown &amp; Magic — лобби</h2>
+          <p id="lobby-subtitle" class="lobby-subtitle">Соберите армию и завоюйте корону</p>
+        </div>
+        <div id="lobby-profile" class="lobby-profile" data-color="blue" aria-label="Профиль игрока">
+          <span class="lobby-profile-emblem" aria-hidden="true">♛</span>
+          <span class="lobby-profile-text">
+            <span id="lobby-profile-nick" class="lobby-profile-nick">Гость</span>
+            <span id="lobby-profile-level" class="lobby-profile-level">Уровень 1</span>
+          </span>
+        </div>
       </div>
       <!-- Ступень O2: компактный переключатель плотности частиц фона (Мало / Средне / Много; выбор в localStorage cm:particles) -->
       <div id="lobby-particles-switch" class="lobby-particles-switch" role="group" aria-label="Плотность частиц фона">
@@ -45,6 +55,10 @@
         <button id="lobby-particles-medium" class="lobby-particles-btn" type="button" data-quality="medium" aria-pressed="true" data-i18n="lobby.particlesMedium">Средне</button>
         <button id="lobby-particles-high" class="lobby-particles-btn" type="button" data-quality="high" aria-pressed="false" data-i18n="lobby.particlesHigh">Много</button>
       </div>
+      <!-- Ступень T3: двухколоночная компоновка (десктоп) и компактный стек (мобильные):
+           слева — настройки и запуск партии, справа — статистика и идущие партии -->
+      <div class="lobby-columns">
+        <div class="lobby-col lobby-col--play">
       <div class="lobby-colors">
         <span class="lobby-label">Цвет знамени</span>
         <div id="lobby-palette" class="color-palette" role="group" aria-label="Цвет знамени">
@@ -59,40 +73,97 @@
         <label class="lobby-random-map" for="lobby-random-map">
           <input id="lobby-random-map" type="checkbox" checked />
           <span data-i18n="lobby.randomMap">Случайная карта</span>
+          <!-- Ступень T3: подсказка, какая карта выбрана при текущем положении тумблера -->
+          <span class="lobby-map-mode" aria-hidden="true">
+            <span id="lobby-map-mode-random" class="lobby-map-mode-random" data-i18n="lobby.mapModeRandom">Случайная симметрия 24×18</span>
+            <span id="lobby-map-mode-fixed" class="lobby-map-mode-fixed" data-i18n="lobby.mapModeFixed">Стандартная карта 24×18</span>
+          </span>
         </label>
-        <!-- Ступень T2: компактный трёхпозиционный выбор сложности ИИ (выбор в localStorage cm:ai-difficulty) -->
-        <div id="lobby-ai-difficulty" class="lobby-ai-difficulty" role="group" aria-label="Сложность ИИ" data-i18n-aria-label="lobby.difficultyAria">
-          <span class="lobby-ai-difficulty-label" data-i18n="lobby.difficultyLabel">Сложность ИИ</span>
-          <button id="lobby-ai-easy" class="lobby-difficulty-btn" type="button" data-difficulty="easy" aria-pressed="false" data-i18n="lobby.difficultyEasy">Новичок</button>
-          <button id="lobby-ai-normal" class="lobby-difficulty-btn" type="button" data-difficulty="normal" aria-pressed="true" data-i18n="lobby.difficultyNormal">Опытный</button>
-          <button id="lobby-ai-hard" class="lobby-difficulty-btn" type="button" data-difficulty="hard" aria-pressed="false" data-i18n="lobby.difficultyHard">Ветеран</button>
+        <!-- Ступень T3: сценарий «Против ИИ» — сложность бота и запуск партии с ботом -->
+        <div class="lobby-section lobby-section--ai">
+          <span id="lobby-ai-section-title" class="lobby-section-title" data-i18n="lobby.aiSection">Против ИИ</span>
+          <!-- Ступень T2: компактный трёхпозиционный выбор сложности ИИ (выбор в localStorage cm:ai-difficulty) -->
+          <div id="lobby-ai-difficulty" class="lobby-ai-difficulty" role="group" aria-label="Сложность ИИ" data-i18n-aria-label="lobby.difficultyAria">
+            <span class="lobby-ai-difficulty-label" data-i18n="lobby.difficultyLabel">Сложность ИИ</span>
+            <button id="lobby-ai-easy" class="lobby-difficulty-btn" type="button" data-difficulty="easy" aria-pressed="false" data-i18n="lobby.difficultyEasy">Новичок</button>
+            <button id="lobby-ai-normal" class="lobby-difficulty-btn" type="button" data-difficulty="normal" aria-pressed="true" data-i18n="lobby.difficultyNormal">Опытный</button>
+            <button id="lobby-ai-hard" class="lobby-difficulty-btn" type="button" data-difficulty="hard" aria-pressed="false" data-i18n="lobby.difficultyHard">Ветеран</button>
+          </div>
+          <!-- Ступень I3: одиночная партия против бота p2 (комната создаётся и стартует сразу) -->
+          <button id="lobby-vs-ai" type="button" class="lobby-vs-ai">Играть против ИИ</button>
         </div>
-        <!-- Ступень I3: одиночная партия против бота p2 (комната создаётся и стартует сразу) -->
-        <button id="lobby-vs-ai" type="button" class="lobby-vs-ai">Играть против ИИ</button>
-        <button id="lobby-create" type="button">Создать комнату</button>
-        <div class="lobby-divider" role="separator"><span>или войти по коду</span></div>
-        <div class="lobby-join-row">
-          <label class="lobby-label lobby-sr-only" for="lobby-room-code">Код комнаты</label>
-          <input id="lobby-room-code" class="lobby-input" type="text" maxlength="24" placeholder="например cm-4821" autocomplete="off" spellcheck="false" />
-          <button id="lobby-join" type="button">Войти</button>
+        <!-- Ступень T3: сценарий «Сетевая игра» — создать комнату или войти по коду -->
+        <div class="lobby-section lobby-section--net">
+          <span id="lobby-net-section-title" class="lobby-section-title" data-i18n="lobby.netSection">Сетевая игра</span>
+          <button id="lobby-create" type="button">Создать комнату</button>
+          <div class="lobby-divider" role="separator"><span id="lobby-join-divider">или войти по коду</span></div>
+          <div class="lobby-join-row">
+            <label class="lobby-label lobby-sr-only" for="lobby-room-code">Код комнаты</label>
+            <input id="lobby-room-code" class="lobby-input" type="text" maxlength="24" placeholder="например cm-4821" autocomplete="off" spellcheck="false" />
+            <button id="lobby-join" type="button">Войти</button>
+          </div>
         </div>
       </div>
-      <div id="lobby-waiting" class="lobby-row" style="display:none">
-        <span class="lobby-invite-label">Код комнаты: <strong id="lobby-room-code-label">—</strong></span>
-        <input id="lobby-invite-link" class="lobby-input lobby-input--link" type="text" readonly value="" aria-label="Ссылка-приглашение" />
-        <button id="lobby-copy-invite" type="button">Скопировать ссылку-приглашение</button>
-      </div>
-      <div id="lobby-hint" class="lobby-hint">Выберите цвет знамени и создайте комнату или войдите по коду.</div>
+        <div id="lobby-waiting" class="lobby-row" style="display:none">
+          <span class="lobby-invite-label">Код комнаты: <strong id="lobby-room-code-label">—</strong></span>
+          <input id="lobby-invite-link" class="lobby-input lobby-input--link" type="text" readonly value="" aria-label="Ссылка-приглашение" />
+          <button id="lobby-copy-invite" type="button">Скопировать ссылку-приглашение</button>
+        </div>
+        <!-- Ступень T3: дежурная подсказка скрыта (дублировала элементы управления), видна только для сообщений -->
+        <div id="lobby-hint" class="lobby-hint" data-state="idle" aria-live="polite"></div>
+        </div>
+        <aside class="lobby-col lobby-col--info">
       <div class="lobby-stats-panel">
         <!-- Ступень K1: компактная плашка статистики партий внизу лобби -->
         <div id="lobby-stats" class="lobby-stats" aria-live="polite">Сыграно партий: 0 · Побед над ИИ: 0 · Активных комнат: 0</div>
         <!-- Ступень N1: расширенная сводка статистики (лидер по цветам, средняя длина партии) -->
         <div id="lobby-stats-extra" class="lobby-stats-extra" aria-live="polite"></div>
+        <!-- Ступень T3: статистика компактными карточками с иконками -->
+        <div class="lobby-stat-cards">
+          <div class="lobby-stat-card">
+            <span class="lobby-stat-ico" aria-hidden="true">⚔</span>
+            <span class="lobby-stat-body">
+              <b id="lobby-stat-played" class="lobby-stat-value">0</b>
+              <span id="lobby-stat-played-label" class="lobby-stat-label" data-i18n="lobby.statPlayed">Сыграно</span>
+            </span>
+          </div>
+          <div class="lobby-stat-card">
+            <span class="lobby-stat-ico" aria-hidden="true">♛</span>
+            <span class="lobby-stat-body">
+              <b id="lobby-stat-ai-wins" class="lobby-stat-value">0</b>
+              <span id="lobby-stat-ai-label" class="lobby-stat-label" data-i18n="lobby.statAiWins">Побед над ИИ</span>
+            </span>
+          </div>
+          <div class="lobby-stat-card">
+            <span class="lobby-stat-ico" aria-hidden="true">⚑</span>
+            <span class="lobby-stat-body">
+              <b id="lobby-stat-rooms" class="lobby-stat-value">0</b>
+              <span id="lobby-stat-rooms-label" class="lobby-stat-label" data-i18n="lobby.statRooms">Активных комнат</span>
+            </span>
+          </div>
+          <div class="lobby-stat-card">
+            <span class="lobby-stat-ico" aria-hidden="true">⏳</span>
+            <span class="lobby-stat-body">
+              <b id="lobby-stat-avg" class="lobby-stat-value">—</b>
+              <span id="lobby-stat-avg-label" class="lobby-stat-label" data-i18n="lobby.statAvgLength">Средняя длина партии</span>
+            </span>
+          </div>
+        </div>
+        <!-- Ступень T3: лидер по цветам знамён — отдельный бейдж -->
+        <div class="lobby-leader-badge">
+          <span class="lobby-leader-ico" aria-hidden="true">◆</span>
+          <span class="lobby-leader-text">
+            <span id="lobby-leader-label" class="lobby-leader-label" data-i18n="lobby.statLeader">Лидер по цветам</span>:
+            <b id="lobby-leader-value" class="lobby-leader-value">—</b>
+          </span>
+        </div>
       </div>
-      <!-- Ступень N2: список идущих партий — кнопка «Смотреть» входит наблюдателем -->
-      <div id="lobby-rooms-wrap" class="lobby-rooms" hidden>
-        <span class="lobby-label" data-i18n="lobby.liveRooms">Идущие партии</span>
-        <div id="lobby-rooms" class="lobby-rooms-list" aria-live="polite"></div>
+        <!-- Ступень N2: список идущих партий — кнопка «Смотреть» входит наблюдателем -->
+        <div id="lobby-rooms-wrap" class="lobby-rooms" hidden>
+          <span class="lobby-label" data-i18n="lobby.liveRooms">Идущие партии</span>
+          <div id="lobby-rooms" class="lobby-rooms-list" aria-live="polite"></div>
+        </div>
+        </aside>
       </div>
     </section>
 

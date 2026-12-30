@@ -287,6 +287,16 @@ const lobbyHintEl = document.getElementById('lobby-hint');
 const lobbyStatsEl = document.getElementById('lobby-stats');
 // Ступень N1: расширенная сводка статистики (лидер по цветам, средняя длина партии)
 const lobbyStatsExtraEl = document.getElementById('lobby-stats-extra');
+// Ступень T3: шапка профиля (герб/ник/уровень) и карточки статистики лобби
+const lobbyProfileEl = document.getElementById('lobby-profile');
+const LOBBY_STAT_IDS = {
+  played: 'lobby-stat-played',
+  aiWins: 'lobby-stat-ai-wins',
+  rooms: 'lobby-stat-rooms',
+  avg: 'lobby-stat-avg',
+  leader: 'lobby-leader-value',
+  level: 'lobby-profile-level',
+};
 // Ступень N2: список идущих партий в лобби и плашка режима наблюдателя
 const lobbyRoomsWrapEl = document.getElementById('lobby-rooms-wrap');
 const lobbyRoomsEl = document.getElementById('lobby-rooms');
@@ -427,6 +437,21 @@ function applyStaticLanguage() {
   setTextById('lobby-ai-easy', 'lobby.difficultyEasy');
   setTextById('lobby-ai-normal', 'lobby.difficultyNormal');
   setTextById('lobby-ai-hard', 'lobby.difficultyHard');
+  // Ступень T3: сценарии «Против ИИ» / «Сетевая игра», режим карты, профиль и карточки статистики
+  setTextById('lobby-ai-section-title', 'lobby.aiSection');
+  setTextById('lobby-net-section-title', 'lobby.netSection');
+  setTextById('lobby-subtitle', 'lobby.subtitle');
+  setTextById('lobby-join-divider', 'lobby.joinDivider');
+  setTextById('lobby-map-mode-random', 'lobby.mapModeRandom');
+  setTextById('lobby-map-mode-fixed', 'lobby.mapModeFixed');
+  const lobbyProfile = document.getElementById('lobby-profile');
+  if (lobbyProfile) lobbyProfile.setAttribute('aria-label', t('lobby.profileAria'));
+  setTextById('lobby-profile-nick', 'lobby.profileGuest');
+  setTextById('lobby-stat-played-label', 'lobby.statPlayed');
+  setTextById('lobby-stat-ai-label', 'lobby.statAiWins');
+  setTextById('lobby-stat-rooms-label', 'lobby.statRooms');
+  setTextById('lobby-stat-avg-label', 'lobby.statAvgLength');
+  setTextById('lobby-leader-label', 'lobby.statLeader');
 
   // Карта, награда, бой
   const mapTitle = document.querySelector('#map-panel h2');
@@ -3612,10 +3637,42 @@ function formatLobbyStatsExtra(snapshot) {
   });
 }
 
+// Ступень T3: сколько побед над ИИ нужно на один уровень профиля в лобби.
+const LOBBY_PROFILE_LEVEL_WINS = 3;
+
+// Уровень профиля в лобби: 1 + победы над ИИ / 3. Декоративный прогресс шапки профиля,
+// на правила партии он не влияет (источник истины — сервер).
+function lobbyProfileLevel(snapshot) {
+  const s = snapshot && typeof snapshot === 'object' ? snapshot : {};
+  return 1 + Math.floor(statsCount(s.aiHumanWins) / LOBBY_PROFILE_LEVEL_WINS);
+}
+
+// Безопасно обновить текст элемента по id (карточки статистики и шапка профиля).
+function setLobbyTextById(id, text) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = text;
+}
+
+// Ступень T3: компактные карточки статистики, бейдж лидера по цветам и уровень профиля.
+function renderLobbyStatCards() {
+  const s = lobbyStats && typeof lobbyStats === 'object' ? lobbyStats : {};
+  const finished = statsCount(s.totalFinished);
+  const avg = statsAvgTurns(s);
+  setLobbyTextById(LOBBY_STAT_IDS.played, String(statsCount(s.totalFinished)));
+  setLobbyTextById(LOBBY_STAT_IDS.aiWins, String(statsCount(s.aiHumanWins)));
+  setLobbyTextById(LOBBY_STAT_IDS.rooms, String(statsCount(s.activeRooms)));
+  setLobbyTextById(LOBBY_STAT_IDS.avg, finished > 0 ? avg.toFixed(1) : t('lobby.noData'));
+  const leader = statsLeaderColor(s);
+  setLobbyTextById(LOBBY_STAT_IDS.leader, leader ? colorLabel(leader) : t('lobby.noData'));
+  setLobbyTextById(LOBBY_STAT_IDS.level, t('lobby.profileLevel', { level: lobbyProfileLevel(s) }));
+}
+
 function renderLobbyStats() {
   if (!lobbyStatsEl) return;
   lobbyStatsEl.textContent = formatLobbyStats(lobbyStats);
   if (lobbyStatsExtraEl) lobbyStatsExtraEl.textContent = formatLobbyStatsExtra(lobbyStats);
+  // Ступень T3: те же данные в компактных карточках, бейдже лидера и шапке профиля.
+  renderLobbyStatCards();
   // Ступень N2: список идущих партий живёт в том же stats_update (обработчик не менялся).
   renderLobbyRooms();
 }
@@ -3629,7 +3686,33 @@ const LOBBY_ROOMS_POLL_MS = 5000;
 let lobbyPollTimer = null;
 let lobbyPollBusy = false;
 
-// Одна строка списка: код комнаты, режим, цвета знамён, ход и кнопка «Смотреть».
+// Ступень T3: цвет-точка с подписью в карточке идущей партии.
+function lobbyRoomColorChip(color) {
+  const chip = document.createElement('span');
+  chip.className = 'lobby-room-color';
+  if (color) {
+    const dot = document.createElement('i');
+    dot.className = 'lobby-room-dot';
+    dot.dataset.color = color;
+    dot.setAttribute('aria-hidden', 'true');
+    chip.appendChild(dot);
+    chip.appendChild(document.createTextNode(colorLabel(color)));
+  } else {
+    chip.classList.add('lobby-room-color--none');
+    chip.textContent = t('lobby.colorNotChosen');
+  }
+  return chip;
+}
+
+// Ступень T3: компактный тег карточки идущей партии (режим, ход, фаза боя).
+function lobbyRoomTag(text, modifier) {
+  const tag = document.createElement('span');
+  tag.className = modifier ? `lobby-room-tag lobby-room-tag--${modifier}` : 'lobby-room-tag';
+  tag.textContent = text;
+  return tag;
+}
+
+// Одна карточка списка: код плашкой, теги, цвета знамён и кнопка «Смотреть».
 function lobbyRoomRow(entry) {
   const row = document.createElement('div');
   row.className = 'lobby-room';
@@ -3637,29 +3720,43 @@ function lobbyRoomRow(entry) {
   const code = typeof info.roomId === 'string' ? info.roomId : '';
   const colors = info.colors && typeof info.colors === 'object' ? info.colors : {};
 
+  const head = document.createElement('div');
+  head.className = 'lobby-room-head';
+
   const codeEl = document.createElement('span');
   codeEl.className = 'lobby-room-code';
   codeEl.textContent = code;
-  row.appendChild(codeEl);
+  head.appendChild(codeEl);
 
-  const meta = [];
+  const tagsEl = document.createElement('span');
+  tagsEl.className = 'lobby-room-tags';
   // Ступень T2: в AI-партии рядом с режимом показываем сложность бота.
   if (info.vsAi === true) {
-    meta.push(
-      info.difficulty
-        ? t('lobby.liveVsAiDifficulty', { difficulty: aiDifficultyName(info.difficulty) })
-        : t('lobby.liveVsAi')
+    tagsEl.appendChild(
+      lobbyRoomTag(
+        info.difficulty
+          ? t('lobby.liveVsAiDifficulty', { difficulty: aiDifficultyName(info.difficulty) })
+          : t('lobby.liveVsAi'),
+        'ai'
+      )
     );
   }
-  const p1 = colors.p1 ? colorLabel(colors.p1) : t('lobby.colorNotChosen');
-  const p2 = colors.p2 ? colorLabel(colors.p2) : t('lobby.colorNotChosen');
-  meta.push(`${p1} — ${p2}`);
-  if (Number.isFinite(info.turnNumber)) meta.push(t('lobby.liveTurn', { turn: info.turnNumber }));
-  if (info.phase === 'battle') meta.push(t('battle.title'));
+  if (info.phase === 'battle') tagsEl.appendChild(lobbyRoomTag(t('battle.title'), 'battle'));
+  if (Number.isFinite(info.turnNumber)) {
+    tagsEl.appendChild(lobbyRoomTag(t('lobby.liveTurn', { turn: info.turnNumber }), 'turn'));
+  }
+  head.appendChild(tagsEl);
+  row.appendChild(head);
 
   const metaEl = document.createElement('span');
   metaEl.className = 'lobby-room-meta';
-  metaEl.textContent = meta.join(' · ');
+  metaEl.appendChild(lobbyRoomColorChip(colors.p1));
+  const vsEl = document.createElement('span');
+  vsEl.className = 'lobby-room-vs';
+  vsEl.setAttribute('aria-hidden', 'true');
+  vsEl.textContent = '—';
+  metaEl.appendChild(vsEl);
+  metaEl.appendChild(lobbyRoomColorChip(colors.p2));
   row.appendChild(metaEl);
 
   const watchBtn = document.createElement('button');
@@ -3739,8 +3836,13 @@ function asHintFn(value, fallback) {
 function refreshLobbyHint() {
   if (!lobbyHintEl) return;
   const fn = lobbyNoticeFn || lobbyHintFn;
-  lobbyHintEl.textContent = fn ? fn() : '';
-  lobbyNotice = lobbyNoticeFn ? lobbyHintEl.textContent : '';
+  const text = fn ? fn() : '';
+  lobbyHintEl.textContent = text;
+  // Ступень T3: дежурная подсказка (дублировала элементы управления) не показывается —
+  // блок занимает место только когда есть сообщение (выбран цвет, ожидание, отказ).
+  const idle = !lobbyNoticeFn && (!text || text === t('lobby.defaultHint'));
+  lobbyHintEl.dataset.state = idle ? 'idle' : 'active';
+  lobbyNotice = lobbyNoticeFn ? text : '';
 }
 function setLobbyHint(value) {
   // Ступень L1: удержание отказа проверяется и по прежней строке lobbyNotice (её ждёт
@@ -3834,6 +3936,8 @@ function renderLobbyPalette() {
   if (!lobbyPaletteEl) return;
   const view = paletteView(roomColors, myPlayerId);
   const selectedColor = view.myColor || pendingColor;
+  // Ступень T3: герб в шапке профиля окрашивается в выбранный цвет знамени.
+  if (lobbyProfileEl) lobbyProfileEl.dataset.color = selectedColor || 'blue';
   for (const button of lobbyPaletteEl.querySelectorAll('[data-color]')) {
     const color = button.dataset ? button.dataset.color : button.getAttribute('data-color');
     const swatch = view.swatches.find((item) => item.color === color);

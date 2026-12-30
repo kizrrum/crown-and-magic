@@ -2830,3 +2830,968 @@ body.lobby-open #lobby,
   outline-offset: 2px;
 }
 
+/* ==========================================================================
+   Ступень T3: редизайн лобби Crown & Magic — «гербовый компакт»
+   (public/index.html, style.css, client.js, i18n.js; все прежние id, data-i18n
+    и селекторы сохранены — правила ниже перекрывают блоки Q1/O2/P1/T2)
+   ========================================================================== */
+
+/* 1. Окно лобби стало компактнее: меньше отступы, уже карточка (было 480px и
+   ~470px по высоте), тёмный изумрудно-угольный фон с латунной окантовкой. */
+body.lobby-open main {
+  padding: 10px 14px 12px;
+}
+
+body.lobby-open #lobby,
+#lobby.lobby-panel {
+  gap: 8px;
+  max-width: 520px;
+  padding: 13px 15px 12px;
+  color: #d8d0c0;
+  background: linear-gradient(180deg, rgba(15, 21, 17, 0.94) 0%, rgba(6, 9, 7, 0.97) 100%);
+  border: 1px solid rgba(168, 135, 74, 0.5);
+  outline: 1px solid rgba(168, 135, 74, 0.14);
+  outline-offset: 3px;
+  border-radius: 10px;
+  box-shadow:
+    0 18px 52px rgba(0, 0, 0, 0.66),
+    0 0 26px rgba(168, 135, 74, 0.08),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.02);
+}
+
+/* Виньетка и тёплый отсвет сверху (псевдоэлемент уже держит backdrop-filter). */
+#lobby.lobby-panel::before {
+  background:
+    radial-gradient(120% 82% at 50% 0%, rgba(96, 122, 88, 0.22) 0%, rgba(0, 0, 0, 0) 62%),
+    radial-gradient(90% 70% at 50% 112%, rgba(168, 135, 74, 0.1) 0%, rgba(0, 0, 0, 0) 70%);
+}
+
+/* 2. Шапка: заголовок слева, компактный профиль (герб/ник/уровень) справа */
+#lobby .lobby-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid rgba(168, 135, 74, 0.24);
+}
+
+#lobby .lobby-hero {
+  min-width: 0;
+  padding: 0;
+  text-align: left;
+}
+
+#lobby .lobby-hero h2 {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 19px;
+  letter-spacing: 0.03em;
+  line-height: 1.1;
+}
+
+#lobby .lobby-subtitle {
+  margin-top: 2px;
+  font-size: 9px;
+  letter-spacing: 0.2em;
+  color: #8f8b7c;
+}
+
+#lobby .lobby-profile {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 3px 9px 3px 3px;
+  background: rgba(0, 0, 0, 0.38);
+  border: 1px solid rgba(168, 135, 74, 0.4);
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.02);
+}
+
+#lobby .lobby-profile-emblem {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  font-size: 12px;
+  line-height: 1;
+  color: #f3e7c6;
+  background: linear-gradient(155deg, #2b4663, #0e1c2b);
+  border: 1px solid rgba(201, 167, 96, 0.7);
+  border-radius: 50%;
+  box-shadow: inset 0 0 8px rgba(0, 0, 0, 0.55);
+}
+
+#lobby .lobby-profile[data-color="red"] .lobby-profile-emblem {
+  background: linear-gradient(155deg, #6e2a2a, #260c0c);
+}
+
+#lobby .lobby-profile[data-color="green"] .lobby-profile-emblem {
+  background: linear-gradient(155deg, #2d5238, #0d1c12);
+}
+
+#lobby .lobby-profile[data-color="gold"] .lobby-profile-emblem {
+  background: linear-gradient(155deg, #c9a760, #6b5218);
+  color: #1c1204;
+}
+
+#lobby .lobby-profile-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.05;
+}
+
+#lobby .lobby-profile-nick {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #ece5d2;
+  white-space: nowrap;
+}
+
+#lobby .lobby-profile-level {
+  font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+  font-size: 8px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #b9ad8d;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 3. Колонки: слева настройки и запуск, справа статистика и идущие партии */
+#lobby .lobby-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+}
+
+#lobby .lobby-col {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+@media (min-width: 600px) {
+  body.lobby-open #lobby,
+  #lobby.lobby-panel {
+    max-width: 556px;
+  }
+
+  #lobby .lobby-columns {
+    grid-template-columns: minmax(0, 1fr) 196px;
+    gap: 10px;
+    align-items: start;
+  }
+}
+
+/* 4. Цвет знамени: геральдические щиты с иконкой и состоянием выбора.
+   Палитра — сапфир, рубин, изумруд, янтарь; у золотого щита тёмная иконка
+   (контраст исправлен), подписи читаются на тёмной карточке. */
+#lobby .lobby-colors {
+  gap: 4px;
+}
+
+#lobby .lobby-colors .lobby-label {
+  font-size: 8.5px;
+  letter-spacing: 0.2em;
+  color: #8f8b7c;
+}
+
+#lobby .color-palette {
+  gap: 6px;
+}
+
+#lobby .color-swatch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 2px 3px;
+  font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+  font-size: 8.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.1;
+  text-transform: uppercase;
+  color: #cfc7b2;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(168, 135, 74, 0.24);
+  border-radius: 6px;
+  box-shadow: none;
+  text-shadow: none;
+  transition: border-color 0.14s, background-color 0.14s, transform 0.14s;
+}
+
+/* Перекрытие цветных заливок Q1: карточка всегда тёмная, цвет живёт в щите. */
+#lobby .color-swatch[data-color] {
+  background: rgba(0, 0, 0, 0.3);
+}
+
+#lobby .color-swatch::before {
+  content: "";
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 29px;
+  font-size: 12px;
+  line-height: 1;
+  color: #f3ecdb;
+  background: linear-gradient(155deg, #2b4663, #0e1c2b);
+  clip-path: polygon(50% 0, 100% 22%, 96% 66%, 50% 100%, 4% 66%, 0 22%);
+  filter: saturate(0.8) brightness(0.92);
+  transition: filter 0.14s, transform 0.14s;
+}
+
+#lobby .color-swatch[data-color="blue"]::before {
+  content: "☾";
+  background: linear-gradient(155deg, #2b4663, #0e1c2b);
+}
+
+#lobby .color-swatch[data-color="red"]::before {
+  content: "✦";
+  background: linear-gradient(155deg, #6e2a2a, #260c0c);
+}
+
+#lobby .color-swatch[data-color="green"]::before {
+  content: "❖";
+  background: linear-gradient(155deg, #2d5238, #0d1c12);
+}
+
+#lobby .color-swatch[data-color="gold"]::before {
+  content: "♛";
+  background: linear-gradient(155deg, #c9a760, #6b5218);
+  color: #1c1204;
+}
+
+#lobby .color-swatch:hover:not(:disabled) {
+  border-color: rgba(201, 167, 96, 0.7);
+}
+
+#lobby .color-swatch[aria-pressed="true"],
+#lobby .color-swatch.is-selected {
+  background: rgba(168, 135, 74, 0.14);
+  border-color: #ffd866;
+  box-shadow: 0 0 0 1px rgba(255, 216, 102, 0.3), 0 0 12px rgba(255, 216, 102, 0.3);
+}
+
+#lobby .color-swatch[aria-pressed="true"]::before,
+#lobby .color-swatch.is-selected::before {
+  filter: saturate(1.05) brightness(1.12);
+  transform: translateY(-1px);
+}
+
+#lobby .color-swatch:disabled {
+  opacity: 0.34;
+  filter: grayscale(0.6);
+}
+
+/* 5. Форма: общая настройка карты → сценарий «Против ИИ» → сценарий «Сетевая игра» */
+#lobby-form {
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+#lobby .lobby-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 7px 8px 8px;
+  background: rgba(0, 0, 0, 0.26);
+  border: 1px solid rgba(168, 135, 74, 0.2);
+  border-radius: 7px;
+}
+
+#lobby .lobby-section-title {
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: #a8874a;
+}
+
+/* 6. «Случайная карта»: готический тумблер-плашка и подсказка о режиме карты */
+#lobby .lobby-random-map {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "title sw" "mode sw";
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 1px;
+  width: 100%;
+  padding: 5px 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #e2dac2;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(168, 135, 74, 0.22);
+  border-radius: 6px;
+}
+
+#lobby .lobby-random-map > input {
+  grid-area: sw;
+  width: 34px;
+  height: 16px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.62), rgba(0, 0, 0, 0.28));
+  border: 1px solid rgba(168, 135, 74, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.5);
+}
+
+#lobby .lobby-random-map > span[data-i18n] {
+  grid-area: title;
+}
+
+#lobby .lobby-random-map > .lobby-map-mode {
+  grid-area: mode;
+}
+
+#lobby .lobby-random-map input::after {
+  top: 50%;
+  left: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 1px;
+  background: #2a2416;
+  border: 1px solid rgba(168, 135, 74, 0.55);
+  box-shadow: none;
+  transform: translateY(-50%) rotate(45deg);
+  transition: left 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+#lobby .lobby-random-map input:checked {
+  background: linear-gradient(180deg, rgba(120, 95, 40, 0.42), rgba(60, 45, 15, 0.3));
+  border-color: rgba(201, 167, 96, 0.85);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.45), 0 0 10px rgba(201, 167, 96, 0.18);
+}
+
+#lobby .lobby-random-map input:checked::after {
+  left: calc(100% - 12px);
+  background: linear-gradient(180deg, #d6b56a, #8a6c2e);
+  box-shadow: 0 0 8px rgba(201, 167, 96, 0.4);
+  transform: translateY(-50%) rotate(45deg);
+}
+
+#lobby .lobby-map-mode {
+  font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+  font-size: 8px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #8f8b7c;
+}
+
+#lobby .lobby-map-mode-fixed {
+  display: none;
+}
+
+#lobby .lobby-random-map input:not(:checked) ~ .lobby-map-mode .lobby-map-mode-random {
+  display: none;
+}
+
+#lobby .lobby-random-map input:not(:checked) ~ .lobby-map-mode .lobby-map-mode-fixed {
+  display: inline;
+}
+
+/* 7. Сложность ИИ: каменные сегменты со звёздами-маркерами и увеличенными отступами */
+#lobby .lobby-ai-difficulty {
+  margin: 0;
+  padding: 7px 9px;
+  gap: 5px;
+  flex-wrap: wrap;
+  background: rgba(0, 0, 0, 0.32);
+  border: 1px solid rgba(168, 135, 74, 0.22);
+  border-radius: 6px;
+}
+
+#lobby .lobby-ai-difficulty-label {
+  flex: 1 0 100%;
+  margin-right: 0;
+  font-size: 8.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #8f8b7c;
+  white-space: nowrap;
+}
+
+#lobby .lobby-difficulty-btn {
+  padding: 4px 8px;
+  font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #b9ad8d;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+#lobby .lobby-difficulty-btn::before {
+  content: "★";
+  margin-right: 3px;
+  font-size: 8px;
+  opacity: 0.55;
+}
+
+#lobby .lobby-difficulty-btn[data-difficulty="normal"]::before {
+  content: "★★";
+}
+
+#lobby .lobby-difficulty-btn[data-difficulty="hard"]::before {
+  content: "★★★";
+}
+
+#lobby .lobby-difficulty-btn:hover {
+  color: #ece5d2;
+  background: rgba(168, 135, 74, 0.1);
+  border-color: rgba(168, 135, 74, 0.3);
+}
+
+#lobby .lobby-difficulty-btn[aria-pressed="true"] {
+  color: #171105;
+  background: linear-gradient(180deg, #d6b56a 0%, #a5833f 60%, #7a5f27 100%);
+  border-color: #d6b56a;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+#lobby .lobby-difficulty-btn[aria-pressed="true"]::before {
+  opacity: 0.9;
+}
+
+/* 8. Иерархия CTA: главная золотая кнопка → вторичная контурная → вход по коду */
+#lobby-vs-ai {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 12px;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 14.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: #1a1204;
+  background: linear-gradient(180deg, #f3d68c 0%, #d6b56a 46%, #a07c2f 100%);
+  border: 1px solid #e8cf90;
+  border-radius: 7px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.5);
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+#lobby-vs-ai::before {
+  content: "⚔";
+  font-size: 12px;
+  line-height: 1;
+}
+
+#lobby-create {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 32px;
+  padding: 7px 12px;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: #d9c184;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(168, 135, 74, 0.55);
+  border-radius: 6px;
+  box-shadow: none;
+  text-shadow: none;
+}
+
+#lobby-create::before {
+  content: "⚑";
+  font-size: 11px;
+  line-height: 1;
+}
+
+#lobby-create:hover {
+  color: #f0dcab;
+  background: rgba(168, 135, 74, 0.12);
+  border-color: #c9a760;
+  box-shadow: none;
+  filter: none;
+  transform: none;
+}
+
+#lobby .lobby-divider {
+  gap: 7px;
+  margin-top: 0;
+  font-size: 8.5px;
+  letter-spacing: 0.14em;
+  color: #8f8b7c;
+}
+
+#lobby .lobby-join-row {
+  gap: 6px;
+}
+
+#lobby .lobby-input {
+  padding: 7px 9px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #f1ead8;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(168, 135, 74, 0.3);
+  border-radius: 6px;
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.4);
+}
+
+/* Плейсхолдер приглушён (курсив, серый) и явно отличается от введённого кода */
+#lobby .lobby-input::placeholder {
+  color: #5f5c52;
+  font-style: italic;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+#lobby .lobby-input:focus {
+  border-color: rgba(255, 216, 102, 0.85);
+  box-shadow: 0 0 0 2px rgba(214, 164, 58, 0.2), inset 0 2px 5px rgba(0, 0, 0, 0.4);
+}
+
+#lobby .lobby-input:focus::placeholder {
+  opacity: 0.55;
+}
+
+#lobby .lobby-input:not(:placeholder-shown) {
+  color: #ffe9a8;
+  background: rgba(168, 135, 74, 0.1);
+  border-color: rgba(201, 167, 96, 0.75);
+}
+
+#lobby-join {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 82px;
+  min-height: 32px;
+  padding: 7px 12px;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 12px;
+  font-weight: 700;
+  color: #e8d69f;
+  background: rgba(0, 0, 0, 0.32);
+  border: 1px solid rgba(168, 135, 74, 0.55);
+  border-radius: 6px;
+  box-shadow: none;
+}
+
+#lobby-join::before {
+  content: "↵";
+  font-size: 11px;
+  line-height: 1;
+}
+
+#lobby-join:hover {
+  color: #f6e7bd;
+  background: rgba(168, 135, 74, 0.12);
+  border-color: #c9a760;
+  filter: none;
+  transform: none;
+}
+
+#lobby-waiting {
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 7px;
+}
+
+#lobby-copy-invite::before {
+  content: "⧉";
+  margin-right: 5px;
+}
+
+/* Подсказка: дежурный текст скрыт (не дублирует элементы управления) */
+#lobby-hint {
+  min-height: 0;
+  padding: 0 2px;
+  font-size: 10px;
+  color: #a9a390;
+}
+
+#lobby-hint[data-state="idle"] {
+  display: none;
+}
+
+/* 9. Статистика: компактные карточки с иконками, «Лидер по цветам» — отдельный бейдж.
+   Прежние плашки #lobby-stats/#lobby-stats-extra остались в разметке (совместимость
+   и скринридеры) и визуально скрыты. */
+#lobby .lobby-stats-panel {
+  gap: 6px;
+  margin-top: 0;
+  padding: 7px;
+  background: rgba(6, 10, 8, 0.44);
+  border: 1px solid rgba(168, 135, 74, 0.22);
+  border-radius: 8px;
+}
+
+#lobby .lobby-stats-panel .lobby-stats,
+#lobby .lobby-stats-panel .lobby-stats-extra {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+#lobby .lobby-stat-cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+}
+
+#lobby .lobby-stat-card {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 5px 7px;
+  background: rgba(0, 0, 0, 0.34);
+  border: 1px solid rgba(168, 135, 74, 0.16);
+  border-radius: 6px;
+}
+
+#lobby .lobby-stat-ico {
+  flex: none;
+  font-size: 11px;
+  line-height: 1;
+  color: #c9a760;
+}
+
+#lobby .lobby-stat-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.05;
+}
+
+#lobby .lobby-stat-value {
+  font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+  font-size: 13px;
+  font-weight: 700;
+  color: #e8c877;
+  font-variant-numeric: tabular-nums;
+}
+
+#lobby .lobby-stat-label {
+  font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+  font-size: 7.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #8f8b7c;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#lobby .lobby-leader-badge {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px;
+  font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  color: #cbbd9a;
+  background: rgba(168, 135, 74, 0.08);
+  border: 1px solid rgba(168, 135, 74, 0.28);
+  border-radius: 6px;
+}
+
+#lobby .lobby-leader-ico {
+  font-size: 9px;
+  color: #c9a760;
+}
+
+#lobby .lobby-leader-value {
+  font-weight: 700;
+  color: #e8c877;
+}
+
+/* 10. Идущие партии: структурированные карточки (код плашкой, теги, щиты цветов, ход)
+   со внутренним скроллом при длинном списке. */
+#lobby .lobby-rooms {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 0;
+}
+
+#lobby .lobby-rooms[hidden] {
+  display: none;
+}
+
+#lobby .lobby-rooms .lobby-label {
+  font-size: 8.5px;
+  letter-spacing: 0.2em;
+  color: #8f8b7c;
+}
+
+#lobby .lobby-rooms-list {
+  gap: 5px;
+  max-height: 168px;
+  overflow-y: auto;
+  padding-right: 1px;
+}
+
+#lobby .lobby-room {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 6px 7px;
+  font-size: 10px;
+  background: rgba(0, 0, 0, 0.34);
+  border: 1px solid rgba(168, 135, 74, 0.2);
+  border-radius: 6px;
+}
+
+#lobby .lobby-room-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+#lobby .lobby-room-code {
+  padding: 1px 6px;
+  font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #ffe9a8;
+  background: rgba(168, 135, 74, 0.14);
+  border: 1px solid rgba(168, 135, 74, 0.4);
+  border-radius: 4px;
+}
+
+#lobby .lobby-room-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+#lobby .lobby-room-tag {
+  padding: 1px 4px;
+  font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+  font-size: 7.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #a9a390;
+  border: 1px solid rgba(168, 135, 74, 0.24);
+  border-radius: 3px;
+}
+
+#lobby .lobby-room-tag--ai {
+  color: #c9a760;
+}
+
+#lobby .lobby-room-tag--turn {
+  color: #b9ad8d;
+}
+
+#lobby .lobby-room-tag--battle {
+  color: #e0a08a;
+  border-color: rgba(224, 160, 138, 0.4);
+}
+
+#lobby .lobby-room-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+  font-size: 9px;
+  color: #a9a390;
+}
+
+#lobby .lobby-room-color {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+#lobby .lobby-room-color--none {
+  font-style: italic;
+  color: #7d7a6e;
+}
+
+#lobby .lobby-room-dot {
+  width: 7px;
+  height: 9px;
+  background: linear-gradient(155deg, #2b4663, #0e1c2b);
+  clip-path: polygon(50% 0, 100% 22%, 96% 66%, 50% 100%, 4% 66%, 0 22%);
+}
+
+#lobby .lobby-room-dot[data-color="red"] {
+  background: linear-gradient(155deg, #6e2a2a, #260c0c);
+}
+
+#lobby .lobby-room-dot[data-color="green"] {
+  background: linear-gradient(155deg, #2d5238, #0d1c12);
+}
+
+#lobby .lobby-room-dot[data-color="gold"] {
+  background: linear-gradient(155deg, #c9a760, #6b5218);
+}
+
+#lobby .lobby-room-vs {
+  color: #7d7a6e;
+}
+
+#lobby .lobby-room-watch {
+  align-self: flex-start;
+  margin-left: 0;
+  padding: 3px 9px;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: #1a1204;
+  background: linear-gradient(180deg, #e8cf90, #b18c3e);
+  border: 1px solid #d6b56a;
+  border-radius: 4px;
+}
+
+#lobby .lobby-room-watch:hover {
+  background: linear-gradient(180deg, #f3d68c, #c19a45);
+}
+
+/* 11. Адаптив: компактный одноколоночный стек на мобильных */
+@media (max-width: 599px) {
+  #lobby .lobby-columns {
+    gap: 8px;
+  }
+
+  /* Компактнее вертикальный ритм, чтобы окно на телефоне не вытягивалось. */
+  body.lobby-open #lobby,
+  #lobby.lobby-panel {
+    gap: 7px;
+  }
+
+  #lobby-form {
+    gap: 5px;
+  }
+
+  #lobby .lobby-colors {
+    gap: 3px;
+  }
+
+  #lobby .lobby-section {
+    gap: 5px;
+    padding: 6px 7px 7px;
+  }
+
+  #lobby .lobby-ai-difficulty {
+    padding: 6px 7px;
+  }
+
+  #lobby .lobby-stats-panel {
+    gap: 5px;
+    padding: 6px;
+  }
+
+  #lobby .lobby-stat-card {
+    gap: 5px;
+    padding: 4px 6px;
+  }
+
+  /* Значение и подпись в одну строку — карточки статистики вдвое ниже. */
+  #lobby .lobby-stat-body {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 4px;
+  }
+
+  #lobby .lobby-leader-badge {
+    padding: 3px 6px;
+  }
+
+  /* Компактный переключатель частиц встаёт в поток под шапкой и не перекрывает профиль. */
+  #lobby .lobby-particles-switch {
+    position: static;
+    align-self: flex-end;
+    top: auto;
+    right: auto;
+    padding: 2px 6px 2px 8px;
+  }
+
+  /* На мобильных статистика — компактная сетка 2 × 2. */
+  #lobby .lobby-stat-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #lobby .lobby-rooms-list {
+    max-height: 132px;
+  }
+}
+
+@media (max-width: 460px) {
+  body.lobby-open main {
+    padding: 8px 10px 10px;
+  }
+
+  body.lobby-open #lobby,
+  #lobby.lobby-panel {
+    gap: 7px;
+    padding: 11px 12px 10px;
+  }
+
+  #lobby .lobby-hero h2 {
+    font-size: 17px;
+  }
+
+  #lobby .lobby-profile {
+    padding: 2px 7px 2px 2px;
+  }
+
+  #lobby .lobby-ai-difficulty {
+    flex-wrap: wrap;
+  }
+
+  #lobby .color-swatch::before {
+    width: 22px;
+    height: 26px;
+    font-size: 11px;
+  }
+
+  #lobby .lobby-stat-cards {
+    gap: 4px;
+  }
+
+  #lobby .lobby-stat-label {
+    font-size: 7px;
+    letter-spacing: 0.06em;
+  }
+
+  #lobby-vs-ai {
+    min-height: 36px;
+    font-size: 13.5px;
+  }
+
+  #lobby-create {
+    min-height: 30px;
+    font-size: 11.5px;
+  }
+
+  #lobby-join {
+    min-width: 70px;
+  }
+}
+
