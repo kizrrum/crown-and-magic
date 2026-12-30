@@ -926,6 +926,56 @@ describe('N2: статика — сервер, разметка, стили, к�
     );
   });
 
+  it('Q2: в режиме наблюдателя панель героя показывает HP, ману, золото и армию state.currentPlayerId', async () => {
+    const client = readPublic('client.js');
+    const panelStart = client.indexOf('function renderHeroPanel(');
+    const panelEnd = client.indexOf('function collectFx(', panelStart);
+    assert.ok(panelStart !== -1 && panelEnd > panelStart);
+    const panel = client.slice(panelStart, panelEnd);
+
+    // Целевой игрок: наблюдатель → state.currentPlayerId (фолбэк — первый игрок), обычный игрок → myPlayerId.
+    assert.match(panel, /const targetPlayerId =\s*isSpectator && state\s*\?[\s\S]*?state\.currentPlayerId[\s\S]*?state\.players\[0\][\s\S]*?: myPlayerId;/);
+    assert.match(panel, /const view = getHeroView\(state, targetPlayerId\);/);
+    assert.match(panel, /state\.players\.find\(\(p\) => p && p\.id === targetPlayerId\)/);
+    // HP, мана, золото и армия в DOM берутся из view выбранного игрока.
+    assert.match(panel, /if \(heroGoldEl\) heroGoldEl\.textContent = view\.goldText;/);
+    assert.match(panel, /paintStatBar\(heroHpFillEl, heroHpBarEl, heroHpTextEl, view\.hpBar, HERO_MAX_HP_HINT\);/);
+    assert.match(panel, /paintStatBar\(\s*heroManaFillEl,\s*heroManaBarEl,\s*heroManaTextEl,\s*view\.manaBar,/);
+    assert.match(panel, /for \(const stack of view\.army\)/);
+    // Портрет следует за view.playerId — то есть за целевым игроком.
+    assert.match(panel, /const portraitOwner = view\.playerId \|\| null;/);
+    assert.match(panel, /renderHeroPortrait\(heroPortraitEl, portraitOwner, portraitColor\)/);
+
+    // При прямом вызове getHeroView с null (обычный игрок/совместимость) заглушка сохраняется,
+    // а для state.currentPlayerId возвращаются его HP, мана, золото и армия.
+    const heroView = await import(pathToFileURL(path.join(PUBLIC_DIR, 'hero_view.js')).href);
+    const engine = require('../server/engine');
+    const state = engine.createInitialState('cm-q2-obs');
+    const active = state.players.find((p) => p.id === 'p2');
+    active.gold = 777;
+    active.hero.hp = 13;
+    active.hero.mana = 4;
+    active.hero.army = [{ type: 'archer', count: 3 }];
+    state.currentPlayerId = 'p2';
+
+    const view = heroView.getHeroView(state, state.currentPlayerId);
+    assert.equal(view.ready, true);
+    assert.equal(view.playerId, 'p2');
+    assert.equal(view.gold, 777);
+    assert.equal(view.hp, 13);
+    assert.equal(view.mana, 4);
+    assert.deepEqual(
+      view.army.map((stack) => ({ type: stack.type, count: stack.count })),
+      [{ type: 'archer', count: 3 }]
+    );
+
+    const placeholder = heroView.getHeroView(state, null);
+    assert.equal(placeholder.ready, false);
+    assert.equal(placeholder.goldText, '—');
+    assert.equal(placeholder.hpText, '—');
+    assert.equal(placeholder.manaText, '—');
+    assert.deepEqual(placeholder.army, []);
+  });
 
 });
 

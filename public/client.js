@@ -2513,11 +2513,19 @@ function renderRewardPanel() {
 function renderHeroPanel(fx = null) {
   if (!heroPanelEl) return;
 
-  const view = getHeroView(state, myPlayerId);
+  // Q2: в режиме наблюдателя панель героя показывает активного игрока текущего хода
+  // (state.currentPlayerId, фолбэк — первый игрок из state.players), а не null.
+  const targetPlayerId =
+    isSpectator && state
+      ? state.currentPlayerId ||
+        (Array.isArray(state.players) && state.players[0] && state.players[0].id) ||
+        null
+      : myPlayerId;
+  const view = getHeroView(state, targetPlayerId);
   const playerColors = playerColorMap(state);
   const mePlayer =
     state && Array.isArray(state.players)
-      ? state.players.find((p) => p && p.id === myPlayerId)
+      ? state.players.find((p) => p && p.id === targetPlayerId)
       : null;
   const artifactView = getHeroArtifactsView(mePlayer && mePlayer.hero);
 
