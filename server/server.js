@@ -11,6 +11,8 @@ const engine = require('./engine');
 const battleLogic = require('./battle');
 const aiTurn = require('./ai_turn');
 const stats = require('./stats');
+// Ступень V1: профили полководцев, 8 достижений и Доска почёта (Топ-10).
+const profiles = require('./profiles');
 
 const PORT = process.env.PORT || 3000;
 const ANIMATION_TIMEOUT_MS = 3000; // страховочный таймаут снятия animationLock
@@ -45,6 +47,104 @@ function statsPayload() {
   };
 }
 
+// Ступень V1: связка сокет → профиль и комната → профиль игрока. Живёт только в
+// транспорте (server.js): rooms.js и снапшот комнат не меняются, в файл ничего не пишется.
+const socketProfiles = new Map(); // socketId -> profileId
+const socketBindings = new Map(); // socketId -> { roomId, playerId }
+const roomProfiles = new Map(); // roomId -> { p1?: profileId, p2?: profileId }
+
+// Снимок профиля для события profile_update: сам профиль, Топ-10 и только что открытые.
+function profileUpdatePayload(profile, newlyUnlocked) {
+  return {
+    profile,
+    leaderboard: profiles.getLeaderboard(profiles.LEADERBOARD_SIZE),
+    newlyUnlocked: Array.isArray(newlyUnlocked) ? newlyUnlocked.slice() : [],
+  };
+}
+
+// Профиль игрока комнаты: из явной привязки join_room/profile_sync, иначе по сокету игрока.
+function profileIdForRoomPlayer(room, playerId) {
+  if (!room || typeof playerId !== 'string' || playerId === '') return null;
+  const bound = roomProfiles.get(room.roomId);
+  if (bound && typeof bound[playerId] === 'string' && bound[playerId] !== '') return bound[playerId];
+  const member = Array.isArray(room.players) ? room.players.find((p) => p.id === playerId) : null;
+  const socketId = member && member.socketId ? member.socketId : null;
+  if (socketId && socketProfiles.has(socketId)) return socketProfiles.get(socketId) || null;
+  return null;
+}
+
+function bindRoomProfile(roomId, playerId, profileId) {
+  if (!roomId || !playerId || !profileId) return;
+  const current = roomProfiles.get(roomId) || {};
+  current[playerId] = profileId;
+  roomProfiles.set(roomId, current);
+}
+
+// Сокет игрока комнаты (чтобы отправить profile_update именно победителю).
+function socketIdForRoomPlayer(room, playerId) {
+  if (!room || !Array.isArray(room.players)) return null;
+  const member = room.players.find((p) => p.id === playerId);
+  return member && member.socketId ? member.socketId : null;
+}
+
+// Отправить profile_update владельцу профиля (если его сокет ещё в сети).
+function emitProfileUpdate(room, playerId, result) {
+  if (!result || !result.profile) return false;
+  const socketId = socketIdForRoomPlayer(room, playerId);
+  if (!socketId) return false;
+  io.to(socketId).emit('profile_update', profileUpdatePayload(result.profile, result.newlyUnlocked));
+  return true;
+}
+
+// Ступень V1: победа в партии обновляет профиль победителя-игрока (p1/p2) и открывает
+// достижения по итогам партии: first_blood, veteran_slayer, relic_hunter, archmage,
+// explorer, arena_champion, crown_legend. Победа монстра (winnerId: 'neutral') и бот p2
+// профилей не имеют — ничего не происходит.
+function recordProfileWin(room) {
+  if (!room || !room.state) return false;
+  const winnerId = room.state.winnerId;
+  if (winnerId !== 'p1' && winnerId !== 'p2') return false;
+  const profileId = profileIdForRoomPlayer(room, winnerId);
+  if (!profileId) return false;
+  const winner = Array.isArray(room.state.players)
+    ? room.state.players.find((p) => p.id === winnerId)
+    : null;
+  const hero = winner && winner.hero ? winner.hero : null;
+  const artifacts = hero && Array.isArray(hero.artifacts) ? hero.artifacts.length : 0;
+  const result = profiles.recordWin(profileId, {
+    vsAi: room.vsAi === true,
+    difficulty: room.difficulty,
+    randomMap: room.randomMap === true,
+    artifacts,
+    hasMageGuild: winner ? winner.hasMageGuild === true : false,
+  });
+  if (!result) return false;
+  const sent = emitProfileUpdate(room, winnerId, result);
+  console.log(
+    `[profiles] win room=${room.roomId} player=${winnerId} profile=${profileId} ` +
+      `wins=${result.profile.winsTotal} unlocked=${result.newlyUnlocked.join(',') || '-'} sent=${sent}`
+  );
+  return true;
+}
+
+// Ступень V1: бой, выигранный без единой потери существ («Безупречный тактик»).
+// Считается по снимку финального удара (finalBattle) — и в PvP, и в бою с монстром.
+function recordFlawlessBattle(room, finalBattle) {
+  if (!room || !finalBattle) return false;
+  const winnerId = profiles.isFlawlessBattle(finalBattle);
+  if (!winnerId) return false;
+  const profileId = profileIdForRoomPlayer(room, winnerId);
+  if (!profileId) return false;
+  const result = profiles.recordFlawless(profileId);
+  if (!result) return false;
+  const sent = emitProfileUpdate(room, winnerId, result);
+  console.log(
+    `[profiles] flawless room=${room.roomId} player=${winnerId} profile=${profileId} ` +
+      `flawless=${result.profile.flawlessWins} unlocked=${result.newlyUnlocked.join(',') || '-'} sent=${sent}`
+  );
+  return true;
+}
+
 // Ступень K1: завершённая партия учитывается ровно один раз (room.statsRecorded).
 // После записи в data/stats.json всем подключённым уходит stats_update.
 function recordGameOver(room) {
@@ -63,6 +163,8 @@ function recordGameOver(room) {
     turns: Number.isInteger(room.state.turnNumber) ? room.state.turnNumber : 0,
   });
   io.emit('stats_update', statsPayload());
+  // Ступень V1: профиль победителя-игрока и его достижения (profile_update — только ему).
+  recordProfileWin(room);
   return true;
 }
 
@@ -236,6 +338,8 @@ function emitBotEvent(room, event) {
   };
   if (event.finalBattle) payload.finalBattle = event.finalBattle;
   io.to(roomId).emit('state_update', payload);
+  // Ступень V1: победа в бою без потерь («Безупречный тактик») — по снимку финального удара.
+  if (event.finalBattle) recordFlawlessBattle(room, event.finalBattle);
 }
 
 // Один шаг бота: спрашивает у чистого ai_turn.advanceBotTurn, что бот делает сейчас,
@@ -314,6 +418,26 @@ io.on('connection', (socket) => {
   console.log(`[socket] connected: ${socket.id}`);
   // Ступень K1: лобби сразу получает актуальную статистику (включая activeRooms).
   socket.emit('stats_update', statsPayload());
+
+  // Клиент → Сервер: profile_sync { profileId, name? } (ступень V1).
+  // Создаёт/обновляет мраморный профиль полководца в server/profiles.js и отвечает
+  // profile_update { profile, leaderboard, newlyUnlocked } (при синхронизации список пуст).
+  socket.on('profile_sync', (payload) => {
+    const profileId = payload ? payload.profileId : undefined;
+    const name = payload && typeof payload.name === 'string' ? payload.name : undefined;
+    const profile = profiles.syncProfile(profileId, name);
+    if (!profile) {
+      console.log(`[profiles] rejected sync socket=${socket.id} reason=bad_profile_id`);
+      return;
+    }
+    socketProfiles.set(socket.id, profile.profileId);
+    const binding = socketBindings.get(socket.id);
+    if (binding) bindRoomProfile(binding.roomId, binding.playerId, profile.profileId);
+    socket.emit('profile_update', profileUpdatePayload(profile, []));
+    console.log(
+      `[profiles] sync socket=${socket.id} profile=${profile.profileId} name=${profile.name ? 'set' : 'empty'}`
+    );
+  });
 
   // Клиент → Сервер: join_room { roomId, sessionId?, vsAi?, rulesVersion?, randomMap?, difficulty? }
   // sessionId (ступень A) — идентификатор сессии клиента (sessionStorage).
@@ -405,6 +529,11 @@ io.on('connection', (socket) => {
     if (room.animationLock === undefined) room.animationLock = null;
     cancelReap(room);
     socket.join(roomId);
+    // Ступень V1: кто из игроков комнаты какой профиль ведёт (profile_update победителю).
+    socketBindings.set(socket.id, { roomId: room.roomId, playerId });
+    if (socketProfiles.has(socket.id)) {
+      bindRoomProfile(room.roomId, playerId, socketProfiles.get(socket.id));
+    }
     // Ступень P1: лог случайной карты (seed живёт только в комнате).
     if (!reconnected && room.randomMap === true) {
       console.log(`[lobby] random map room=${roomId} seed=${room.mapSeed}`);
@@ -623,6 +752,8 @@ io.on('connection', (socket) => {
         // Это state_update: клиент отрендерит карту и пришлёт animation_complete
         startAnimationLock(roomId, room.state.actionSeq);
       }
+      // Ступень V1: «Безупречный тактик» — победившая сторона не потеряла ни одного существа.
+      recordFlawlessBattle(room, finalBattle);
     } else {
       // Бой продолжается
       room.state.battle = battleAfter;
@@ -770,6 +901,9 @@ io.on('connection', (socket) => {
 
   socket.on('disconnect', (reason) => {
     console.log(`[socket] disconnected: ${socket.id} (${reason})`);
+    // Ступень V1: связка сокета с профилем живёт только пока сокет в сети.
+    socketProfiles.delete(socket.id);
+    socketBindings.delete(socket.id);
     // Ступень N2: зритель не занимает слот, поэтому markDisconnected его не видит —
     // убираем его из списка наблюдателей отдельно (reap и слоты игроков не затрагиваются).
     rooms.removeSpectator(socket.id);
@@ -794,6 +928,12 @@ const restored = persistence.init({
 // Ступень K1: статистика завершённых партий (data/stats.json; при SNAPSHOT_DISABLED=1 — только память).
 stats.init({
   filePath: process.env.STATS_PATH,
+  disabled: process.env.SNAPSHOT_DISABLED === '1',
+});
+// Ступень V1: профили полководцев (os.homedir()/.crown-and-magic/profiles.json; PROFILES_PATH
+// переопределяет путь, при SNAPSHOT_DISABLED=1 профили живут только в памяти).
+profiles.init({
+  filePath: process.env.PROFILES_PATH,
   disabled: process.env.SNAPSHOT_DISABLED === '1',
 });
 // После рестарта все восстановленные игроки считаются отключёнными: если за GRACE_MS

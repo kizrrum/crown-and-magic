@@ -40,13 +40,17 @@
           <h2>Crown &amp; Magic — лобби</h2>
           <p id="lobby-subtitle" class="lobby-subtitle">Соберите армию и завоюйте корону</p>
         </div>
-        <div id="lobby-profile" class="lobby-profile" data-color="blue" aria-label="Профиль игрока" title="Общий ранг сервера: +1 уровень за каждые 3 победы над ИИ">
+        <div id="lobby-profile" class="lobby-profile" data-color="blue" role="button" tabindex="0" aria-label="Профиль игрока" title="Общий ранг сервера: +1 уровень за каждые 3 победы над ИИ">
           <span class="lobby-profile-emblem" aria-hidden="true">♛</span>
           <span class="lobby-profile-text">
             <span id="lobby-profile-nick" class="lobby-profile-nick">Гость</span>
             <span id="lobby-profile-level" class="lobby-profile-level">Уровень 1</span>
+            <!-- Ступень V1: титул полководца с сервера (отдельный элемент — «Уровень N» не тронут) -->
+            <span id="lobby-profile-title" class="lobby-profile-title"></span>
           </span>
         </div>
+        <!-- Ступень V1: кнопка «Зал славы» (имя полководца, 8 достижений и Доска почёта) -->
+        <button id="lobby-hall-btn" class="lobby-hall-btn" type="button" data-i18n="profile.open" data-i18n-aria-label="profile.openAria" aria-label="Открыть Зал славы" title="Зал славы: титулы, достижения и Топ-10">🏆 Зал славы</button>
       </div>
       <!-- Ступень O2: компактный переключатель плотности частиц фона (Мало / Средне / Много; выбор в localStorage cm:particles) -->
       <div id="lobby-particles-switch" class="lobby-particles-switch" role="group" aria-label="Плотность частиц фона">
@@ -407,6 +411,45 @@
         <!-- Подпись проекта: та же скромная ссылка на исходники в подвале окна правил -->
         <a class="src-credit modal-credit" href="https://github.com/kizrrum/crown-and-magic" target="_blank" rel="noopener">GitHub · kizrrum</a>
         <button id="rules-ok" type="button" data-rules-close>Понятно</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Ступень V1: «Зал славы» — имя полководца, 8 достижений и Доска почёта (Топ-10) -->
+  <div id="profile-modal" class="modal profile-modal" role="dialog" aria-modal="true" aria-labelledby="profile-title" hidden>
+    <div class="modal-backdrop" data-profile-close></div>
+    <div class="modal-card profile-card" role="document">
+      <div class="modal-head">
+        <h2 id="profile-title">🏆 Зал славы</h2>
+        <button id="profile-close" type="button" aria-label="Закрыть Зал славы" title="Закрыть">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="profile-you">
+          <span id="profile-rank" class="profile-rank">Новобранец · 0 побед · 0/8 достижений</span>
+          <label class="profile-name-label" for="profile-name-input">Имя полководца</label>
+          <div class="profile-name-row">
+            <input id="profile-name-input" class="lobby-input profile-name-input" type="text" maxlength="20" placeholder="Имя (до 20 символов)" autocomplete="off" spellcheck="false" />
+            <button id="profile-name-save" type="button">Сохранить имя</button>
+          </div>
+          <div class="profile-id-row">
+            <span class="profile-id-label">ID профиля</span>
+            <code id="profile-id-value" class="profile-id-value">—</code>
+            <!-- Кнопка копирования своего profileId (перенос профиля на другое устройство) -->
+            <button id="profile-id-copy" type="button">Скопировать ID</button>
+          </div>
+        </div>
+        <section class="profile-section">
+          <h3>Достижения</h3>
+          <div id="profile-achievements" class="profile-achievements"></div>
+        </section>
+        <section class="profile-section">
+          <h3>Доска почёта (Топ-10)</h3>
+          <div id="profile-leaderboard" class="profile-leaderboard"></div>
+        </section>
+      </div>
+      <div class="modal-foot">
+        <span class="profile-hint">Победы и достижения считает сервер — подделать их с клиента нельзя.</span>
+        <button id="profile-ok" type="button" data-profile-close>Закрыть</button>
       </div>
     </div>
   </div>

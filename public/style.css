@@ -4293,3 +4293,269 @@ body.lobby-open #lobby,
   margin-right: auto;
 }
 
+/* ==========================================================================
+   Ступень V1 — «Зал славы»: бейдж-титул в лобби, кнопка и мраморное окно
+   с именем полководца, сеткой 8 достижений и Доской почёта (Топ-10).
+   ========================================================================== */
+
+/* Титул полководца в шапке профиля лобби (новый элемент, «Уровень N» не тронут) */
+.lobby-profile-title {
+  display: block;
+  font-size: 8.5px;
+  line-height: 1.2;
+  letter-spacing: 0.04em;
+  color: #f2cd6c;
+  white-space: nowrap;
+}
+
+.lobby-profile[role="button"] {
+  cursor: pointer;
+}
+
+.lobby-profile[role="button"]:hover,
+.lobby-profile[role="button"]:focus-visible {
+  border-color: #f2cd6c;
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(242, 205, 108, 0.28);
+}
+
+/* Кнопка «🏆 Зал славы» в шапке лобби */
+.lobby-hall-btn {
+  align-self: flex-start;
+  padding: 4px 9px;
+  font-size: 10px;
+  line-height: 1.2;
+  white-space: nowrap;
+  color: #ffe39a;
+  background: rgba(24, 30, 24, 0.86);
+  border: 1px solid rgba(214, 164, 58, 0.55);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.lobby-hall-btn:hover {
+  background: rgba(214, 164, 58, 0.22);
+  color: #fff4d2;
+}
+
+.lobby-hall-btn:focus-visible {
+  outline: 2px solid #f2cd6c;
+  outline-offset: 1px;
+}
+
+/* Окно «Зал славы» (использует общие .modal/.modal-card/.modal-backdrop) */
+.profile-modal .profile-card {
+  width: min(560px, calc(100vw - 24px));
+  max-height: calc(100vh - 48px);
+}
+
+.profile-modal .modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.profile-you {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 11px;
+  background: linear-gradient(160deg, rgba(38, 44, 38, 0.9), rgba(20, 24, 20, 0.92));
+  border: 1px solid rgba(214, 164, 58, 0.32);
+  border-radius: 10px;
+}
+
+.profile-rank {
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  color: #ffe39a;
+}
+
+.profile-name-label,
+.profile-id-label {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #9aa08f;
+}
+
+.profile-name-row,
+.profile-id-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.profile-name-input {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.profile-name-row button,
+.profile-id-row button {
+  padding: 5px 10px;
+  font-size: 11px;
+  color: #ffe39a;
+  background: rgba(30, 36, 30, 0.9);
+  border: 1px solid rgba(214, 164, 58, 0.5);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.profile-name-row button:hover,
+.profile-id-row button:hover {
+  background: rgba(214, 164, 58, 0.2);
+}
+
+.profile-name-row button:focus-visible,
+.profile-id-row button:focus-visible {
+  outline: 2px solid #f2cd6c;
+  outline-offset: 1px;
+}
+
+.profile-id-value {
+  flex: 1 1 140px;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  color: #cfd6c4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-section h3 {
+  margin: 0 0 5px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #d6a43a;
+}
+
+/* Сетка 8 достижений: 4 × 2 на десктопе, 2 × 4 на узких экранах */
+.profile-achievements {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.profile-achievement {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 8px;
+  text-align: left;
+  background: rgba(26, 30, 26, 0.85);
+  border: 1px solid rgba(120, 128, 112, 0.32);
+  border-radius: 9px;
+  opacity: 0.62;
+}
+
+.profile-achievement.is-unlocked {
+  opacity: 1;
+  border-color: rgba(242, 205, 108, 0.75);
+  background: linear-gradient(160deg, rgba(68, 56, 24, 0.86), rgba(30, 28, 18, 0.92));
+  box-shadow: 0 0 10px rgba(214, 164, 58, 0.22);
+}
+
+.profile-achievement-ico {
+  font-size: 15px;
+  line-height: 1;
+}
+
+.profile-achievement-name {
+  font-size: 10.5px;
+  line-height: 1.15;
+  color: #f3ead2;
+}
+
+.profile-achievement.is-locked .profile-achievement-name {
+  color: #a9b0a0;
+}
+
+.profile-achievement-desc {
+  font-size: 8.5px;
+  line-height: 1.2;
+  color: #9aa08f;
+}
+
+/* Доска почёта: Топ-10 */
+.profile-leaderboard {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.profile-board-row {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  font-size: 11px;
+  background: rgba(22, 26, 22, 0.8);
+  border: 1px solid rgba(120, 128, 112, 0.22);
+  border-radius: 8px;
+}
+
+.profile-board-row.is-me {
+  border-color: rgba(242, 205, 108, 0.8);
+  background: linear-gradient(160deg, rgba(70, 58, 26, 0.8), rgba(28, 26, 18, 0.9));
+}
+
+.profile-board-rank {
+  font-weight: bold;
+  color: #d6a43a;
+  text-align: center;
+}
+
+.profile-board-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #f3ead2;
+}
+
+.profile-board-title {
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  color: #9aa08f;
+  white-space: nowrap;
+}
+
+.profile-board-stats {
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  color: #cfd6c4;
+  white-space: nowrap;
+}
+
+.profile-board-empty {
+  font-size: 11px;
+  color: #9aa08f;
+  padding: 4px 2px;
+}
+
+.profile-hint {
+  font-size: 10px;
+  color: #9aa08f;
+  margin-right: auto;
+}
+
+@media (max-width: 560px) {
+  .profile-achievements {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .profile-board-row {
+    grid-template-columns: 18px minmax(0, 1fr) auto;
+  }
+
+  .profile-board-title {
+    display: none;
+  }
+}
+
+

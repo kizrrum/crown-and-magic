@@ -43,6 +43,22 @@ import {
 import { getRewardView } from './reward_view.js';
 import { activePlayerId, turnBadgeView } from './turn_view.js';
 import { HERO_MAX_HP_HINT, HERO_MAX_MANA_HINT, valueBar } from './hp_view.js';
+// Ступень V1: «Зал славы» — 8 достижений, титулы, Доска почёта (Топ-10) и окно профиля.
+import {
+  PROFILE_NAME_MAX_LENGTH,
+  PROFILE_ID_STORAGE_KEY,
+  PROFILE_EVENTS,
+  profileDisplayName,
+  profileTitleName,
+  profileTitleForWins,
+  profileRankText,
+  profileAchievementCards,
+  leaderboardRows,
+  achievementToastText,
+  profileModalNext,
+  isProfileBackdropClick,
+  isProfileEscape,
+} from './profile_view.js';
 import {
   readDevicePixelRatio,
   syncCanvasBuffer,
@@ -293,6 +309,21 @@ const lobbyStatsEl = document.getElementById('lobby-stats');
 const lobbyStatsExtraEl = document.getElementById('lobby-stats-extra');
 // Ступень T3: шапка профиля (герб/ник/уровень) и карточки статистики лобби
 const lobbyProfileEl = document.getElementById('lobby-profile');
+// Ступень V1: «Зал славы» — титул в бейдже, кнопка, окно профиля и Доска почёта.
+const lobbyHallBtn = document.getElementById('lobby-hall-btn');
+const lobbyProfileTitleEl = document.getElementById('lobby-profile-title');
+const profileModalEl = document.getElementById('profile-modal');
+const profileCloseBtn = document.getElementById('profile-close');
+const profileNameInput = document.getElementById('profile-name-input');
+const profileNameSaveBtn = document.getElementById('profile-name-save');
+const profileRankEl = document.getElementById('profile-rank');
+const profileAchievementsEl = document.getElementById('profile-achievements');
+const profileLeaderboardEl = document.getElementById('profile-leaderboard');
+const profileIdValueEl = document.getElementById('profile-id-value');
+const profileIdCopyBtn = document.getElementById('profile-id-copy');
+// Профиль полководца и Топ-10 приходят только с сервера (profile_update).
+let myProfile = null;
+let myLeaderboard = [];
 const LOBBY_STAT_IDS = {
   played: 'lobby-stat-played',
   aiWins: 'lobby-stat-ai-wins',
@@ -479,7 +510,9 @@ function applyStaticLanguage() {
     // Ступень T3 (доработка): пояснение к декоративному уровню профиля.
     lobbyProfile.setAttribute('title', t('lobby.profileLevelTitle'));
   }
-  setTextById('lobby-profile-nick', 'lobby.profileGuest');
+  // Ступень V1: ник в шапке профиля — имя полководца с сервера (пусто → «Гость» / «Guest»).
+  const lobbyNickEl = document.getElementById('lobby-profile-nick');
+  if (lobbyNickEl) lobbyNickEl.textContent = profileDisplayName(myProfile);
   setTextById('lobby-stat-played-label', 'lobby.statPlayed');
   setTextById('lobby-stat-ai-label', 'lobby.statAiWins');
   setTextById('lobby-stat-ai-losses-label', 'lobby.statAiLosses');
@@ -621,6 +654,8 @@ function applyRulesTranslations() {
   const hint = modal.querySelector('.modal-hint');
   if (hint) hint.textContent = t('rules.footHint');
   setTextById('rules-ok', 'rules.ok');
+  // Ступень V1: подписи окна «Зал славы» (RU/EN) — из общего словаря.
+  applyProfileTranslations();
 }
 
 // Ступень A: идентификатор сессии клиента для переподключения.
@@ -657,6 +692,31 @@ function loadOrCreateSessionId(room) {
 
 const sessionId = loadOrCreateSessionId();
 let activeSessionId = sessionId;
+
+// Ступень V1: постоянный идентификатор профиля полководца (localStorage cm:profile-id).
+// Без генератора случайных чисел: crypto.randomUUID, фолбэк — метка времени и счётчик
+// (в client.js остаётся ровно один генератор — в loadOrCreateSessionId, test/i18n.test.js).
+let profileIdCounter = 0;
+function loadOrCreateProfileId() {
+  const fallback = () =>
+    `p-${Date.now().toString(36)}-${(profileIdCounter += 1).toString(36)}`;
+  try {
+    const store = window.localStorage;
+    const existing = store.getItem(PROFILE_ID_STORAGE_KEY);
+    if (typeof existing === 'string' && existing.trim() !== '') return existing.trim();
+    const generated =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : fallback();
+    store.setItem(PROFILE_ID_STORAGE_KEY, generated);
+    return generated;
+  } catch (err) {
+    // localStorage недоступен — профиль живёт только до перезагрузки страницы.
+    return fallback();
+  }
+}
+
+const profileId = loadOrCreateProfileId();
 
 // Последние данные с сервера (только для чтения при рендере).
 let myPlayerId = null;
@@ -4051,6 +4111,8 @@ function renderLobby() {
   }
   renderLobbyPalette();
   renderLobbyStats();
+  // Ступень V1: бейдж профиля (ник, титул, ID) — из данных profile_update.
+  renderProfileBadge();
   refreshLobbyHint();
   // Ступень O2: активная кнопка плотности частиц (aria-pressed) в переключателе лобби.
   updateLobbyParticleButtons();
@@ -4394,6 +4456,230 @@ document.addEventListener('keydown', (event) => {
 });
 
 // ---------------------------------------------------------------------------
+// Ступень V1: «Зал славы» — профиль полководца, 8 достижений и Доска почёта
+// ---------------------------------------------------------------------------
+
+function isProfileOpen() {
+  return Boolean(profileModalEl && !profileModalEl.hidden);
+}
+
+function setProfileOpen(open) {
+  if (!profileModalEl) return;
+  profileModalEl.hidden = !open;
+  if (document.body) document.body.classList.toggle('profile-open', Boolean(open));
+  if (open) {
+    renderProfileModal();
+    if (profileCloseBtn && typeof profileCloseBtn.focus === 'function') profileCloseBtn.focus();
+  }
+}
+
+// Подписи окна «Зал славы» из общего словаря i18n (ru/en) — вызывается из applyStaticLanguage.
+function applyProfileTranslations() {
+  if (!profileModalEl) return;
+  const head = profileModalEl.querySelector('.modal-head h2');
+  if (head) head.textContent = t('profile.hallTitle');
+  const closeBtn = profileModalEl.querySelector('#profile-close');
+  if (closeBtn) {
+    closeBtn.setAttribute('aria-label', t('profile.close'));
+    closeBtn.setAttribute('title', t('profile.close'));
+  }
+  const nameLabel = profileModalEl.querySelector('.profile-name-label');
+  if (nameLabel) nameLabel.textContent = t('profile.nameLabel');
+  if (profileNameInput) profileNameInput.setAttribute('placeholder', t('profile.namePlaceholder'));
+  if (profileNameSaveBtn) profileNameSaveBtn.textContent = t('profile.save');
+  const idLabel = profileModalEl.querySelector('.profile-id-label');
+  if (idLabel) idLabel.textContent = t('profile.idLabel');
+  if (profileIdCopyBtn) profileIdCopyBtn.textContent = t('profile.copyId');
+  const titles = profileModalEl.querySelectorAll('.profile-section h3');
+  if (titles[0]) titles[0].textContent = t('profile.achievementsTitle');
+  if (titles[1]) titles[1].textContent = t('profile.leaderboardTitle');
+  const hint = profileModalEl.querySelector('.profile-hint');
+  if (hint) hint.textContent = t('profile.hint');
+  const okBtn = profileModalEl.querySelector('#profile-ok');
+  if (okBtn) okBtn.textContent = t('profile.closeButton');
+}
+
+// Бейдж профиля в лобби: ник, титул полководца и ID (остальные поля — как раньше).
+function renderProfileBadge() {
+  const nickEl = document.getElementById('lobby-profile-nick');
+  if (nickEl) nickEl.textContent = profileDisplayName(myProfile);
+  if (lobbyProfileTitleEl) {
+    lobbyProfileTitleEl.textContent = myProfile
+      ? profileTitleName(myProfile.title || profileTitleForWins(myProfile.winsTotal)) +
+        ' · ' +
+        (Number.isFinite(myProfile.winsTotal) ? myProfile.winsTotal : 0)
+      : '';
+  }
+  if (profileIdValueEl) profileIdValueEl.textContent = profileId || '—';
+}
+
+// Окно «Зал славы»: строка ранга, сетка 8 достижений и Доска почёта (Топ-10).
+function renderProfileModal() {
+  if (profileIdValueEl) profileIdValueEl.textContent = profileId || '—';
+  if (profileNameInput && document.activeElement !== profileNameInput) {
+    profileNameInput.value = myProfile && typeof myProfile.name === 'string' ? myProfile.name : '';
+  }
+  if (profileRankEl) profileRankEl.textContent = profileRankText(myProfile);
+
+  if (profileAchievementsEl) {
+    profileAchievementsEl.textContent = '';
+    for (const card of profileAchievementCards(myProfile)) {
+      const el = document.createElement('div');
+      el.className = card.unlocked
+        ? 'profile-achievement is-unlocked'
+        : 'profile-achievement is-locked';
+      el.dataset.achievement = card.id;
+      el.setAttribute('role', 'listitem');
+      el.setAttribute('title', card.desc);
+      const ico = document.createElement('span');
+      ico.className = 'profile-achievement-ico';
+      ico.setAttribute('aria-hidden', 'true');
+      ico.textContent = card.icon;
+      const name = document.createElement('span');
+      name.className = 'profile-achievement-name';
+      name.textContent = card.name;
+      const desc = document.createElement('span');
+      desc.className = 'profile-achievement-desc';
+      desc.textContent = card.desc;
+      el.appendChild(ico);
+      el.appendChild(name);
+      el.appendChild(desc);
+      profileAchievementsEl.appendChild(el);
+    }
+  }
+
+  if (profileLeaderboardEl) {
+    profileLeaderboardEl.textContent = '';
+    const rows = leaderboardRows(myLeaderboard, profileId);
+    if (rows.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'profile-board-empty';
+      empty.textContent = t('profile.leaderboardEmpty');
+      profileLeaderboardEl.appendChild(empty);
+      return;
+    }
+    for (const row of rows) {
+      const el = document.createElement('div');
+      el.className = row.isMe ? 'profile-board-row is-me' : 'profile-board-row';
+      const rank = document.createElement('span');
+      rank.className = 'profile-board-rank';
+      rank.textContent = String(row.rank);
+      const name = document.createElement('span');
+      name.className = 'profile-board-name';
+      name.textContent = row.isMe ? `${row.name} · ${t('profile.you')}` : row.name;
+      const title = document.createElement('span');
+      title.className = 'profile-board-title';
+      title.textContent = row.title;
+      const stats = document.createElement('span');
+      stats.className = 'profile-board-stats';
+      stats.textContent = `${row.winsText} · ${row.achievementsText}`;
+      el.appendChild(rank);
+      el.appendChild(name);
+      el.appendChild(title);
+      el.appendChild(stats);
+      profileLeaderboardEl.appendChild(el);
+    }
+  }
+}
+
+// Синхронизация профиля с сервером: profile_sync { profileId, name? } → profile_update.
+function emitProfileSync(name) {
+  if (!profileId) return;
+  const payload = { profileId };
+  if (typeof name === 'string') payload.name = name;
+  socket.emit('profile_sync', payload);
+}
+
+// Сохранить имя полководца (до 20 символов): сервер нормализует и ответит profile_update.
+function saveProfileName() {
+  if (!profileNameInput) return;
+  let value = String(profileNameInput.value || '').trim();
+  if (value.length > PROFILE_NAME_MAX_LENGTH) value = value.slice(0, PROFILE_NAME_MAX_LENGTH).trim();
+  profileNameInput.value = value;
+  emitProfileSync(value);
+  toastSpec = () => t('profile.saved');
+  showToast(t('profile.saved'));
+}
+
+// Скопировать свой profileId — чтобы перенести профиль на другое устройство.
+function copyProfileId() {
+  if (!profileId) return;
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+      const pending = navigator.clipboard.writeText(profileId);
+      if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+    }
+  } catch (err) {
+    /* буфер обмена недоступен — ID всё равно виден в окне */
+  }
+  toastSpec = () => t('profile.idCopied');
+  showToast(t('profile.idCopied'));
+}
+
+// Открытие «Зала славы»: кнопка «🏆 Зал славы» и клик (или Enter/Space) по бейджу профиля.
+if (lobbyHallBtn) {
+  lobbyHallBtn.addEventListener('click', () => {
+    playSfx('click');
+    setProfileOpen(profileModalNext(isProfileOpen(), PROFILE_EVENTS.TOGGLE));
+  });
+}
+
+if (lobbyProfileEl) {
+  lobbyProfileEl.addEventListener('click', () => {
+    playSfx('click');
+    setProfileOpen(true);
+  });
+  lobbyProfileEl.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    playSfx('click');
+    setProfileOpen(true);
+  });
+}
+
+if (profileCloseBtn) {
+  profileCloseBtn.addEventListener('click', () => {
+    playSfx('click');
+    setProfileOpen(profileModalNext(isProfileOpen(), PROFILE_EVENTS.CLOSE));
+  });
+}
+
+if (profileModalEl) {
+  profileModalEl.addEventListener('click', (event) => {
+    if (!isProfileBackdropClick(event.target)) return;
+    setProfileOpen(profileModalNext(isProfileOpen(), PROFILE_EVENTS.BACKDROP));
+  });
+}
+
+if (profileNameSaveBtn) {
+  profileNameSaveBtn.addEventListener('click', () => {
+    playSfx('click');
+    saveProfileName();
+  });
+}
+
+if (profileNameInput) {
+  profileNameInput.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    saveProfileName();
+  });
+}
+
+if (profileIdCopyBtn) {
+  profileIdCopyBtn.addEventListener('click', () => {
+    playSfx('click');
+    copyProfileId();
+  });
+}
+
+// Escape закрывает окно «Зал славы» (окно правил закрывается своим обработчиком).
+document.addEventListener('keydown', (event) => {
+  if (!isProfileOpen() || !isProfileEscape(event)) return;
+  setProfileOpen(profileModalNext(true, PROFILE_EVENTS.ESCAPE));
+});
+
+// ---------------------------------------------------------------------------
 // События Socket.IO
 // ---------------------------------------------------------------------------
 
@@ -4404,6 +4690,9 @@ socket.on('connect', () => {
   // sessionId (ступень A): сервер узнаёт нас при переподключении после F5/обрыва.
   // Ступень G4: в лобби комната ещё не выбрана — join_room отправит enterRoom().
   emitJoin();
+  // Ступень V1: свой профиль (profileId из localStorage cm:profile-id) — сервер ответит
+  // profile_update с профилем, Топ-10 и только что открытыми достижениями.
+  emitProfileSync();
 });
 
 socket.on('room_joined', (payload) => {
@@ -4447,6 +4736,31 @@ socket.on('room_joined', (payload) => {
 socket.on('stats_update', (payload) => {
   if (payload && typeof payload === 'object') lobbyStats = payload;
   renderLobbyStats();
+});
+
+// Ступень V1: профиль полководца, Доска почёта (Топ-10) и только что открытые достижения.
+// Сервер присылает profile_update в ответ на profile_sync и сам — после победы в партии/бою.
+socket.on('profile_update', (payload) => {
+  if (payload && payload.profile && typeof payload.profile === 'object') myProfile = payload.profile;
+  if (payload && Array.isArray(payload.leaderboard)) myLeaderboard = payload.leaderboard;
+  const newlyUnlocked =
+    payload && Array.isArray(payload.newlyUnlocked) ? payload.newlyUnlocked : [];
+  renderProfileBadge();
+  if (isProfileOpen()) renderProfileModal();
+  if (newlyUnlocked.length > 0) {
+    const text = achievementToastText(newlyUnlocked);
+    if (text) {
+      toastSpec = () => achievementToastText(newlyUnlocked);
+      showToast(text);
+      log(text, undefined, 'event');
+    }
+  }
+  console.log(
+    '[profile] update wins=' +
+      (myProfile ? myProfile.winsTotal : '?') +
+      ' unlocked=' +
+      newlyUnlocked.join(',')
+  );
 });
 
 // Ступень G4: цвета знамён комнаты (палитра лобби: свой подсвечен, чужой заблокирован).
@@ -4822,6 +5136,8 @@ function refreshLanguage() {
   renderLobby();
   refreshLobbyHint();
   refreshToast();
+  // Ступень V1: открытое окно «Зал славы» перерисовывается на новом языке.
+  if (isProfileOpen()) renderProfileModal();
   if (gameOver && gameOverEl && gameOverEl.style.display !== 'none' && gameOverTextEl) {
     gameOverTextEl.textContent = t(gameOverIWon ? 'gameOver.win' : 'gameOver.lose');
   }
@@ -4987,6 +5303,15 @@ window.tbsDebug = {
   // Ступень J2: окно правил открыто? (для живого смоука)
   get rulesOpen() {
     return isRulesOpen();
+  },
+  // Ступень V1: профиль полководца, Топ-10 и окно «Зал славы» (для живого смоука).
+  get profile() {
+    return {
+      profileId,
+      profile: myProfile,
+      leaderboard: myLeaderboard,
+      open: isProfileOpen(),
+    };
   },
   // Ступень L1: текущий язык интерфейса и переключение (для живого смоука/тестов).
   get lang() {
