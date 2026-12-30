@@ -51,6 +51,12 @@ const START_HERO_LEVEL = 1;       // стартовый уровень геро�
 const CHEST_GOLD_REWARD = 300;    // награда сундука золотом (choose_chest_reward reward: 'gold')
 const CHEST_LEVEL_REWARD = 1;     // награда сундука опытом: +1 уровень героя (reward: 'level')
 const CHEST_REWARD_OPTIONS = ['gold', 'level'];
+// R1: система опыта героя (hero.xp — накопительный опыт, поле ленивое).
+// Пороги уровней: 1 = 0, 2 = 100, 3 = 250, 4 = 450, 5 = 700, далее +300 за уровень.
+const XP_THRESHOLDS = [0, 100, 250, 450, 700];
+const XP_LEVEL_STEP = 300;
+const CHEST_XP_REWARD = 100;      // choose_chest_reward 'level' даёт +100 XP
+const BATTLE_XP_MIN = 15;         // минимальный опыт за победу в бою
 
 // H3: большая карта 24×18 — всё зеркально относительно центра (x, y) → (23 - x, 17 - y).
 // Непроходимые тайлы (terrain: forest), 4 зеркальные пары.
@@ -181,6 +187,104 @@ function heroHasVisitedShrine(hero, tileIndex) {
   return Boolean(
     hero && Array.isArray(hero.visitedShrines) && hero.visitedShrines.includes(tileIndex)
   );
+}
+
+// R1: порог суммарного опыта для достижения уровня level (1 -> 0, 2 -> 100, ..., 5 -> 700,
+// дальше +300 за каждый уровень).
+function xpThresholdForLevel(level) {
+  const lvl = Number.isInteger(level) && level >= 1 ? level : 1;
+  if (lvl <= XP_THRESHOLDS.length) return XP_THRESHOLDS[lvl - 1];
+  return XP_THRESHOLDS[XP_THRESHOLDS.length - 1] +
+    (lvl - XP_THRESHOLDS.length) * XP_LEVEL_STEP;
+}
+
+// R1: уровень, соответствующий суммарному опыту xp (xp < 0/нечисло -> 1).
+function levelForXp(xp) {
+  const value = Number.isFinite(xp) ? Math.max(0, Math.floor(xp)) : 0;
+  if (value >= XP_THRESHOLDS[XP_THRESHOLDS.length - 1]) {
+    const topLevel = XP_THRESHOLDS.length;
+    return topLevel + Math.floor((value - XP_THRESHOLDS[topLevel - 1]) / XP_LEVEL_STEP);
+  }
+  let level = 1;
+  for (let i = 1; i < XP_THRESHOLDS.length; i++) {
+    if (value >= XP_THRESHOLDS[i]) level = i + 1;
+  }
+  return level;
+}
+
+// R1: суммарный опыт героя. Для старых снапшотов без hero.xp — фолбэк (level - 1) * 100.
+function heroXp(hero) {
+  if (hero && Number.isInteger(hero.xp) && hero.xp >= 0) return hero.xp;
+  const level =
+    hero && Number.isInteger(hero.level) && hero.level >= 1 ? hero.level : START_HERO_LEVEL;
+  return (level - 1) * 100;
+}
+
+// R1: уровень и прогресс героя до следующего порога:
+// { level, xp, currentLevelXp, nextLevelXp, xpProgress (0..1), xpPercent }.
+// hero.level — источник истины и не понижается (старые снапшоты и совместимость сундуков).
+function heroLevelInfo(hero) {
+  const explicitLevel =
+    hero && Number.isInteger(hero.level) && hero.level >= 1 ? hero.level : START_HERO_LEVEL;
+  const xp = heroXp(hero);
+  const computedLevel = levelForXp(xp);
+  const level = Math.max(explicitLevel, computedLevel);
+  const currentLevelXp = xpThresholdForLevel(level);
+  const nextLevelXp = xpThresholdForLevel(level + 1);
+  const span = Math.max(1, nextLevelXp - currentLevelXp);
+  const xpProgress = Math.min(1, Math.max(0, (xp - currentLevelXp) / span));
+  return {
+    level,
+    xp,
+    currentLevelXp,
+    nextLevelXp,
+    xpProgress,
+    xpPercent: Math.round(xpProgress * 100),
+  };
+}
+
+// R1: начислить герою игрока amount опыта (мутирует player.hero на клоне state).
+// hero.xp/hero.level появляются лениво; уровень не понижается для старых снапшотов.
+function awardHeroXp(player, amount) {
+  if (!player || !player.hero) return null;
+  const gained = Number.isFinite(amount) ? Math.max(0, Math.floor(amount)) : 0;
+  if (gained <= 0) return null;
+  const before = heroLevelInfo(player.hero);
+  const xpAfter = before.xp + gained;
+  const levelAfter = Math.max(before.level, levelForXp(xpAfter));
+  player.hero.xp = xpAfter;
+  player.hero.level = levelAfter;
+  return {
+    gained,
+    xpBefore: before.xp,
+    xpAfter,
+    levelBefore: before.level,
+    levelAfter,
+  };
+}
+
+// R1: опыт за победу в бою — суммарное HP побеждённой армии, минимум BATTLE_XP_MIN (15).
+// Побеждённая сторона берётся из исходного state: для нейтралов — охрана тайла боя,
+// для PvP — армия героя-соперника до syncArmy (finishBattle вызывает до синхронизации).
+function battleXpReward(state, battle, winnerId) {
+  if (!battle) return BATTLE_XP_MIN;
+  const loserId = winnerId === battle.attackerId ? battle.defenderId : battle.attackerId;
+  let stacks = [];
+  if (loserId === 'neutral') {
+    const index = battle.monsterTileIndex;
+    const tile =
+      state && state.map && Array.isArray(state.map.tiles) && Number.isInteger(index)
+        ? state.map.tiles[index]
+        : null;
+    stacks = tile ? battleLogic.monsterStacks(tile.monster) : [];
+  } else {
+    const loser =
+      state && Array.isArray(state.players)
+        ? state.players.find((p) => p && p.id === loserId)
+        : null;
+    stacks = loser && loser.hero && Array.isArray(loser.hero.army) ? loser.hero.army : [];
+  }
+  return Math.max(BATTLE_XP_MIN, battleLogic.stacksTotalHp(stacks));
 }
 
 /**
@@ -870,12 +974,13 @@ function applyChooseChestReward(state, reward) {
   if (reward === 'gold') {
     nextPlayer.gold += CHEST_GOLD_REWARD;
   } else {
-    // Фолбэк для старых снапшотов без hero.level — старт с первого уровня
-    const level =
-      Number.isInteger(nextPlayer.hero.level) && nextPlayer.hero.level >= 1
-        ? nextPlayer.hero.level
-        : START_HERO_LEVEL;
-    nextPlayer.hero.level = level + CHEST_LEVEL_REWARD;
+    // R1: «Опыт» даёт +100 XP; уровень пересчитывается по таблице порогов.
+    // Обратная совместимость H2: сундук с опытом по-прежнему гарантирует +1 уровень
+    // (два сундука подряд: 1 → 2 → 3), даже если 100 XP не дотянули до порога.
+    const levelBefore = heroLevelInfo(nextPlayer.hero).level;
+    awardHeroXp(nextPlayer, CHEST_XP_REWARD);
+    const legacyLevel = levelBefore + CHEST_LEVEL_REWARD;
+    if (nextPlayer.hero.level < legacyLevel) nextPlayer.hero.level = legacyLevel;
   }
 
   next.pendingReward = null;
@@ -954,6 +1059,9 @@ function finishBattle(state, battle, result) {
     // Ступень E5: мана, потраченная в бою, остаётся потраченной (не зависит от тайла)
     if (attacker) syncMana(attacker, battle);
 
+    // R1: победа над нейтралами даёт победителю опыт за побеждённую армию
+    if (attacker) awardHeroXp(attacker, battleXpReward(state, battle, attacker.id));
+
     next.phase = 'adventure';
     next.battle = null;
     next.actionSeq += 1;
@@ -969,6 +1077,12 @@ function finishBattle(state, battle, result) {
         syncArmy(player, battle);
         syncMana(player, battle);
       }
+    }
+
+    // R1: победа героя в PvP даёт опыт за побеждённую армию (нейтрал опыт не получает)
+    const winnerPlayer = next.players.find((p) => p && p.id === winnerId);
+    if (winnerPlayer) {
+      awardHeroXp(winnerPlayer, battleXpReward(state, battle, winnerId));
     }
 
     next.phase = 'gameOver';
@@ -992,6 +1106,16 @@ module.exports = {
   CHEST_GOLD_REWARD,
   CHEST_LEVEL_REWARD,
   CHEST_REWARD_OPTIONS,
+  // R1: система опыта героя (таблица порогов и хелперы)
+  XP_THRESHOLDS,
+  XP_LEVEL_STEP,
+  CHEST_XP_REWARD,
+  BATTLE_XP_MIN,
+  xpThresholdForLevel,
+  levelForXp,
+  heroXp,
+  heroLevelInfo,
+  battleXpReward,
   // M2: святилища, артефакты и максимум очков хода героя
   SHRINE_TILES,
   ARTIFACT_IDS,

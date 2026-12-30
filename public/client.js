@@ -37,6 +37,7 @@ import {
   availableMovePoints,
   getHeroArtifactsView,
   newlyGainedArtifacts,
+  newlyGainedHeroLevels,
 } from './hero_view.js';
 // H2: панель выбора награды открытого сундука (золото или уровень героя)
 import { getRewardView } from './reward_view.js';
@@ -229,6 +230,11 @@ const heroMovePointsEl = document.getElementById('hero-move-points');
 // H2: уровень героя и бонус к атаке/защите его юнитов в бою
 const heroLevelEl = document.getElementById('hero-level');
 const heroBonusEl = document.getElementById('hero-level-bonus');
+// R1: опыт героя и шкала прогресса до следующего уровня
+const heroXpEl = document.getElementById('hero-xp');
+const heroXpBarEl = document.getElementById('hero-xp-bar');
+const heroXpFillEl = document.getElementById('hero-xp-fill');
+const heroXpTextEl = document.getElementById('hero-xp-text');
 const heroArmyEl = document.getElementById('hero-army');
 const heroArtifactsEl = document.querySelector('[data-hero-artifacts]');
 const heroArmyTotalEl = document.getElementById('hero-army-total');
@@ -432,6 +438,8 @@ function applyStaticLanguage() {
   setPrefixByChildId('hero-move-points', 'hero.movePoints');
   setPrefixByChildId('hero-level', 'hero.level');
   setPrefixByChildId('hero-level-bonus', 'hero.bonus');
+  setTextById('hero-xp-label', 'hero.xp');
+  setAttrById('hero-xp-bar', 'aria-label', 'hero.xpAria');
   const heroBarLabels = document.querySelectorAll('#hero-panel .hero-vitals .stat-bar-label');
   if (heroBarLabels[0]) heroBarLabels[0].textContent = t('hero.hp');
   if (heroBarLabels[1]) heroBarLabels[1].textContent = t('hero.mana');
@@ -707,6 +715,22 @@ function refreshToast() {
 function turnName(playerId) {
   if (!playerId) return '—';
   return vsAiMode && playerId === 'p2' ? t('player.ai') : playerId;
+}
+
+// R1: уведомление о новом уровне героя после боя — запись в журнал и тост своему игроку.
+function notifyHeroLevelUps(beforeState, afterState) {
+  if (!beforeState || !afterState) return;
+  for (const gained of newlyGainedHeroLevels(beforeState, afterState)) {
+    log(
+      t('hero.levelUpLog', { player: turnName(gained.playerId), level: gained.to }),
+      undefined,
+      'event'
+    );
+    if (gained.playerId === myPlayerId) {
+      toastSpec = () => t('hero.levelUpToast', { level: gained.to });
+      showToast(t('hero.levelUpToast', { level: gained.to }));
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -2541,6 +2565,8 @@ function renderHeroPanel(fx = null) {
     view.income,
     view.movePoints,
     view.level,
+    view.xp,
+    view.xpNext,
     view.hp,
     view.mana,
     view.armyInBattle,
@@ -2572,6 +2598,14 @@ function renderHeroPanel(fx = null) {
     // H2: уровень героя и его бонус к атаке/защите юнитов в бою
     if (heroLevelEl) heroLevelEl.textContent = view.levelText;
     if (heroBonusEl) heroBonusEl.textContent = view.bonusText || '—';
+    // R1: шкала опыта героя и текст «Опыт: X / Y»
+    if (heroXpFillEl) heroXpFillEl.style.width = `${view.xpPercent || 0}%`;
+    if (heroXpTextEl) heroXpTextEl.textContent = view.xpText || '—';
+    if (heroXpBarEl) {
+      const xpBar = view.xpBar;
+      heroXpBarEl.setAttribute('aria-valuenow', String(xpBar ? xpBar.value : 0));
+      heroXpBarEl.setAttribute('aria-valuemax', String(xpBar ? xpBar.max : 0));
+    }
     // M2: полученные артефакты и их постоянные эффекты
     if (heroArtifactsEl) {
       heroArtifactsEl.textContent = '';
@@ -4094,6 +4128,11 @@ socket.on('state_update', (payload) => {
     }
   }
 
+  // R1: новый уровень героя после боя — тост и запись в журнал (RU/EN через i18n).
+  if (oldState && payload.finalBattle && Array.isArray(payload.finalBattle.actions)) {
+    notifyHeroLevelUps(oldState, state);
+  }
+
   // Ступень J1: в журнал — человеческие фразы вместо сырого JSON (сам state не печатаем).
   const nextTurn = turnName(payload.state.currentPlayerId);
   const botActions = Array.isArray(payload.botActions) ? payload.botActions : [];
@@ -4175,6 +4214,7 @@ socket.on('battle_update', (payload) => {
 });
 
 socket.on('game_over', (payload) => {
+  const beforeGameOverState = state ? cloneSnapshot(state) : null;
   const oldBattle = state && state.battle ? cloneSnapshot(state.battle) : null;
   cancelActiveAnimation();
   gameOver = true;
@@ -4209,6 +4249,8 @@ socket.on('game_over', (payload) => {
     }
     // Ступень F3: gameOver — туман снимается полностью для обоих игроков.
     updateFog();
+    // R1: победа в PvP-бою могла повысить уровень героя — уведомляем после боя.
+    if (finalState) notifyHeroLevelUps(beforeGameOverState, finalState);
     gameOverIWon = iWon;
     if (gameOverTextEl) {
       gameOverTextEl.textContent = t(iWon ? 'gameOver.win' : 'gameOver.lose');

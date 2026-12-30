@@ -1056,6 +1056,21 @@ function autoPlayNeutral(battle) {
   return { ok: false, reason: 'auto_play_loop' };
 }
 
+// R1: суммарное HP стеков армии по таблице юнитов (неизвестный/битый стек = 1 hp за существо).
+function stacksTotalHp(stacks) {
+  if (!Array.isArray(stacks)) return 0;
+  let total = 0;
+  for (const stack of stacks) {
+    if (!stack || typeof stack.type !== 'string' || stack.type === '') continue;
+    const count = Number.isInteger(stack.count) && stack.count > 0 ? stack.count : 0;
+    if (count <= 0) continue;
+    const stats = unitStats(stack.type);
+    const hp = stats && Number.isFinite(stats.hp) && stats.hp > 0 ? stats.hp : 1;
+    total += count * hp;
+  }
+  return total;
+}
+
 module.exports = {
   createBattle,
   applyBattleAction,
@@ -1070,6 +1085,7 @@ module.exports = {
   heroLevelBonus,
   heroArtifactBonuses,
   unitStats,
+  stacksTotalHp,
   UNIT_TYPES,
   NEW_UNIT_TYPES,
   NO_MELEE_PENALTY_TYPES,

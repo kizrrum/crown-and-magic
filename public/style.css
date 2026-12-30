@@ -2644,3 +2644,41 @@ body.lobby-open #lobby,
   }
 }
 
+/* ---------------------------------------------------------------------------
+   R1: система опыта героя — шкала прогресса до следующего уровня
+   --------------------------------------------------------------------------- */
+.hero-xp {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 0 100%;
+  min-width: 0;
+  font-size: 12px;
+  color: #c9d3b8;
+}
+
+.hero-xp-label {
+  flex: none;
+  font-weight: 700;
+  color: #a9b39b;
+}
+
+.hero-xp-track {
+  flex: 1 1 auto;
+  min-width: 60px;
+  height: 10px;
+}
+
+.stat-bar-fill--xp {
+  background: linear-gradient(90deg, #8a6cff, #c9a6ff);
+}
+
+.hero-xp-text {
+  flex: none;
+  min-width: 68px;
+  text-align: right;
+  font-weight: 600;
+  color: #d9c8ff;
+  white-space: nowrap;
+}
+

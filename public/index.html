@@ -160,6 +160,14 @@
             <!-- H2: уровень героя и его бонус к атаке/защите юнитов в бою -->
             <div class="hero-stat">Уровень: <span id="hero-level">—</span></div>
             <div class="hero-stat">Бонус: <span id="hero-level-bonus" class="hero-bonus">—</span></div>
+            <!-- R1: опыт героя и шкала прогресса до следующего уровня -->
+            <div class="hero-xp" id="hero-xp">
+              <span id="hero-xp-label" class="hero-xp-label">Опыт:</span>
+              <span id="hero-xp-bar" class="stat-bar-track hero-xp-track" role="progressbar" aria-label="Опыт героя" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                <span id="hero-xp-fill" class="stat-bar-fill stat-bar-fill--xp" style="width: 0%"></span>
+              </span>
+              <span id="hero-xp-text" class="hero-xp-text">—</span>
+            </div>
           </div>
           <!-- Ступень G3: полоски HP и маны героя (заливка — доля от максимума) -->
           <div class="hero-vitals">

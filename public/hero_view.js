@@ -68,9 +68,80 @@ export function newlyGainedArtifacts(beforeState, afterState, playerId) {
 // Фолбэк для старых снапшотов без hero.level — первый уровень.
 export const HERO_START_LEVEL_HINT = 1;
 
+// R1: таблица порогов опыта синхронна с server/engine.js (XP_THRESHOLDS, XP_LEVEL_STEP).
+// Ур. 1 = 0, 2 = 100, 3 = 250, 4 = 450, 5 = 700, далее +300 за уровень.
+export const HERO_XP_THRESHOLDS = [0, 100, 250, 450, 700];
+export const HERO_XP_LEVEL_STEP = 300;
+
+export function heroXpThresholdForLevel(level) {
+  const lvl = Number.isInteger(level) && level >= 1 ? level : HERO_START_LEVEL_HINT;
+  if (lvl <= HERO_XP_THRESHOLDS.length) return HERO_XP_THRESHOLDS[lvl - 1];
+  return (
+    HERO_XP_THRESHOLDS[HERO_XP_THRESHOLDS.length - 1] +
+    (lvl - HERO_XP_THRESHOLDS.length) * HERO_XP_LEVEL_STEP
+  );
+}
+
+export function heroLevelForXp(xp) {
+  const value = Number.isFinite(xp) ? Math.max(0, Math.floor(xp)) : 0;
+  const thresholds = HERO_XP_THRESHOLDS;
+  if (value >= thresholds[thresholds.length - 1]) {
+    const topLevel = thresholds.length;
+    return topLevel + Math.floor((value - thresholds[topLevel - 1]) / HERO_XP_LEVEL_STEP);
+  }
+  let level = 1;
+  for (let i = 1; i < thresholds.length; i++) {
+    if (value >= thresholds[i]) level = i + 1;
+  }
+  return level;
+}
+
 export function heroLevel(hero) {
   if (!hero || !Number.isInteger(hero.level) || hero.level < 1) return HERO_START_LEVEL_HINT;
   return hero.level;
+}
+
+// R1: суммарный опыт героя; для старых снапшотов без hero.xp — фолбэк (level - 1) * 100.
+export function heroXpOf(hero) {
+  if (hero && Number.isInteger(hero.xp) && hero.xp >= 0) return hero.xp;
+  return (heroLevel(hero) - 1) * 100;
+}
+
+// R1: { level, xp, currentLevelXp, nextLevelXp, xpProgress (0..1), xpPercent }.
+// hero.level — источник истины и не понижается (старые снапшоты и совместимость сундуков).
+export function heroXpInfo(hero) {
+  const explicitLevel = heroLevel(hero);
+  const xp = heroXpOf(hero);
+  const computedLevel = heroLevelForXp(xp);
+  const level = Math.max(explicitLevel, computedLevel);
+  const currentLevelXp = heroXpThresholdForLevel(level);
+  const nextLevelXp = heroXpThresholdForLevel(level + 1);
+  const span = Math.max(1, nextLevelXp - currentLevelXp);
+  const xpProgress = Math.min(1, Math.max(0, (xp - currentLevelXp) / span));
+  return {
+    level,
+    xp,
+    currentLevelXp,
+    nextLevelXp,
+    xpProgress,
+    xpPercent: Math.round(xpProgress * 100),
+  };
+}
+
+// R1: герои, получившие новый уровень между двумя снимками state (для уведомлений после боя).
+export function newlyGainedHeroLevels(beforeState, afterState) {
+  if (!beforeState || !afterState || !Array.isArray(afterState.players)) return [];
+  const beforePlayers = Array.isArray(beforeState.players) ? beforeState.players : [];
+  const gained = [];
+  for (const player of afterState.players) {
+    if (!player || !player.id) continue;
+    const before = beforePlayers.find((p) => p && p.id === player.id);
+    if (!before) continue;
+    const from = heroXpInfo(before.hero).level;
+    const to = heroXpInfo(player.hero).level;
+    if (to > from) gained.push({ playerId: player.id, from, to, levels: to - from });
+  }
+  return gained;
 }
 
 // H2: бонус атаки/защиты юнитов героя в бою (синхронно с HERO_LEVEL_BONUS в server/battle.js):
@@ -116,6 +187,13 @@ function placeholderView(playerId) {
     levelText: '—',
     bonus: null,
     bonusText: '',
+    // R1: опыт героя и шкала прогресса до следующего уровня
+    xp: null,
+    xpText: '—',
+    xpNext: null,
+    xpProgress: null,
+    xpPercent: 0,
+    xpBar: null,
     // Ступень G3: HP и мана героя (полоски) — до готовности данных заглушки
     hp: null,
     hpText: '—',
@@ -150,6 +228,12 @@ function placeholderView(playerId) {
  *   levelText: string,
  *   bonus: number|null,
  *   bonusText: string,
+ *   xp: number|null,
+ *   xpText: string,
+ *   xpNext: number|null,
+ *   xpProgress: number|null,
+ *   xpPercent: number,
+ *   xpBar: { value: number, max: number, ratio: number, percent: number, text: string }|null,
  *   hp: number|null,
  *   hpText: string,
  *   hpBar: { value: number, max: number, ratio: number, percent: number, level: string, color: string, text: string }|null,
@@ -225,9 +309,27 @@ export function getHeroView(state, myPlayerId) {
     movePoints === null ? '—' : `${movePoints}/${maxMovePoints}`;
 
   // H2: уровень героя и бонус к атаке/защите его юнитов в бою (виден в любой фазе).
-  const level = me.hero ? heroLevel(me.hero) : HERO_START_LEVEL_HINT;
+  const xpInfo = me.hero ? heroXpInfo(me.hero) : null;
+  const level = xpInfo ? xpInfo.level : HERO_START_LEVEL_HINT;
   const bonus = level - HERO_START_LEVEL_HINT;
   const bonusText = bonus > 0 ? t('hero.bonusValue', { bonus }) : '';
+  // R1: опыт и шкала прогресса до следующего уровня
+  const xp = xpInfo ? xpInfo.xp : null;
+  const xpNext = xpInfo ? xpInfo.nextLevelXp : null;
+  const xpProgress = xpInfo ? xpInfo.xpProgress : null;
+  const xpPercent = xpInfo ? xpInfo.xpPercent : 0;
+  const xpText = xpInfo
+    ? t('hero.xpValue', { xp: xpInfo.xp, next: xpInfo.nextLevelXp })
+    : '—';
+  const xpBar = xpInfo
+    ? {
+        value: xpInfo.xp,
+        max: xpInfo.nextLevelXp,
+        ratio: xpInfo.xpProgress,
+        percent: xpInfo.xpPercent,
+        text: xpText,
+      }
+    : null;
 
   return {
     ready: true,
@@ -244,6 +346,12 @@ export function getHeroView(state, myPlayerId) {
     levelText: String(level),
     bonus,
     bonusText,
+    xp,
+    xpText,
+    xpNext,
+    xpProgress,
+    xpPercent,
+    xpBar,
     hp,
     hpText: hpBar ? hpBar.text : '—',
     hpBar,
