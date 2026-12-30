@@ -138,6 +138,10 @@ const RU = {
   'button.lightning': 'Молния (4)',
   'button.haste': 'Ускорение (2)',
 
+  // --- Док действий (ступень U1) ---
+  'actionBar.townToggle': 'Город и найм',
+  'actionBar.townToggleAria': 'Город и найм: доступно покупок — {count}',
+
   // --- Юниты и заклинания ---
   'unit.pikeman': 'Пикинёр',
   'unit.archer': 'Стрелок',
@@ -521,6 +525,10 @@ const EN = {
   'button.heal': 'Heal (2)',
   'button.lightning': 'Lightning (4)',
   'button.haste': 'Haste (2)',
+
+  // --- Action dock (stage U1) ---
+  'actionBar.townToggle': 'Town & recruits',
+  'actionBar.townToggleAria': 'Town & recruits: {count} purchases available',
 
   // --- Units and spells ---
   'unit.pikeman': 'Pikeman',

@@ -290,3 +290,203 @@ describe('J3: клиент — буферы и переключение сцен
 });
 
 
+
+// ---------------------------------------------------------------------------
+// Ступень U1: адаптивный фэнтези-док действий командира (#action-bar)
+// ---------------------------------------------------------------------------
+
+const U1_IDS = ['mobile-town-toggle', 'town-toggle-label', 'town-toggle-badge', 'town-sheet', 'town-build-zone'];
+const U1_BUTTON_IDS = [
+  'build-barracks', 'build-mage-guild', 'recruit-pikeman', 'recruit-archer', 'recruit-cavalry', 'recruit-mage',
+];
+
+// Блок «Ступень U1» в конце style.css (старые блоки не трогаются).
+function u1Css(css) {
+  const i = css.indexOf('Ступень U1');
+  assert.ok(i > 0, 'в style.css нет блока «Ступень U1»');
+  return css.slice(i);
+}
+
+// Содержимое media-запроса вместе с его фигурными скобками (вложенность учитывается).
+function mediaBlock(css, query) {
+  const start = css.indexOf(query);
+  assert.ok(start >= 0, `нет ${query}`);
+  const open = css.indexOf('{', start);
+  let depth = 0;
+  for (let i = open; i < css.length; i++) {
+    if (css[i] === '{') depth += 1;
+    else if (css[i] === '}') {
+      depth -= 1;
+      if (depth === 0) return css.slice(open, i + 1);
+    }
+  }
+  return css.slice(open);
+}
+
+describe('U1: разметка — три зоны дока и мобильная шторка', () => {
+  it('новые id на месте и не дублируются, старые кнопки дока сохранены', () => {
+    const html = readPublic('index.html');
+    const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+    assert.equal(new Set(ids).size, ids.length, 'дублирующиеся id');
+    for (const id of [...U1_IDS, 'action-bar', ...U1_BUTTON_IDS, 'end-turn']) {
+      assert.equal(ids.filter((x) => x === id).length, 1, `id="${id}" должен быть ровно один`);
+    }
+    for (const cls of ['town-controls', 'town-toggle', 'town-sheet', 'town-toggle-badge', 'action-zone--town']) {
+      assert.ok(html.includes(cls), `класс ${cls} пропал из разметки`);
+    }
+  });
+
+  it('док собран из трёх зон: город, армия (.town-controls) и ход (#end-turn)', () => {
+    const html = readPublic('index.html');
+    const dock = sliceHtml(html, '<div id="action-bar"', '<aside id="side-column"');
+    const toggle = dock.indexOf('id="mobile-town-toggle"');
+    const sheet = dock.indexOf('id="town-sheet"');
+    const army = dock.indexOf('class="town-controls"');
+    const city = dock.indexOf('id="town-build-zone"');
+    const turn = dock.indexOf('id="end-turn"');
+    assert.ok(toggle >= 0 && sheet > toggle, 'кнопка-шторка идёт перед шторкой');
+    assert.ok(army > sheet && city > army, 'внутри шторки: .town-controls → #town-build-zone');
+    assert.ok(turn > city, '#end-turn — последний в доке (правый край)');
+    assert.match(
+      dock,
+      /id="mobile-town-toggle"[^>]*type="button"[^>]*aria-expanded="false"[^>]*aria-controls="town-sheet"/
+    );
+    assert.match(dock, /id="town-toggle-badge"[^>]*hidden/);
+    assert.match(dock, /id="town-toggle-label"[^>]*data-i18n="actionBar\.townToggle">Город и найм</);
+
+    // Кнопки города — в своей зоне, кнопки найма — в .town-controls.
+    const buildZone = dock.slice(city, dock.indexOf('</div>', city));
+    assert.ok(buildZone.includes('id="build-barracks"'), 'в #town-build-zone нет #build-barracks');
+    assert.ok(buildZone.includes('id="build-mage-guild"'), 'в #town-build-zone нет #build-mage-guild');
+    const armyBlock = dock.slice(army, dock.indexOf('</section>', army));
+    for (const id of ['recruit-pikeman', 'recruit-archer', 'recruit-cavalry', 'recruit-mage']) {
+      assert.ok(armyBlock.includes(`id="${id}"`), `в .town-controls нет #${id}`);
+    }
+
+    // Подписи кнопок не менялись (их закрепляют старые тесты i18n/messages_ru/new_units).
+    for (const text of [
+      '>Завершить ход</button>',
+      '>Построить казарму (-200)</button>',
+      '>Построить Гильдию магов (-250)</button>',
+      '>Нанять пикинёра (-50)</button>',
+      '>Нанять стрелка (-100)</button>',
+      '>Recruit cavalry (-150)</button>',
+      '>Recruit mage (-200)</button>',
+    ]) {
+      assert.ok(dock.includes(text), `подпись кнопки разошлась: ${text}`);
+    }
+  });
+});
+describe('U1: ПК (min-width: 768px) — стеклянный док и 3-зонная сетка', () => {
+  it('#action-bar — тёмно-изумрудное стекло с золотой рамкой', () => {
+    const u1 = u1Css(readPublic('style.css'));
+    const rule = /#action-bar \{[^}]*\}/s.exec(u1);
+    assert.ok(rule, 'нет базового правила #action-bar в блоке U1');
+    assert.match(rule[0], /background: rgba\(15, 20, 16, 0\.92\);/);
+    assert.match(rule[0], /border: 1px solid rgba\(214, 164, 58, 0\.4\);/);
+    assert.match(rule[0], /backdrop-filter: blur\(/);
+    // На ПК кнопка-шторка скрыта.
+    assert.match(u1, /#action-bar #mobile-town-toggle \{\s*display: none;\s*\}/);
+  });
+
+  it('три зоны в одну строку: город (столбец) · армия (4 слота) · ход (справа)', () => {
+    const desktop = mediaBlock(u1Css(readPublic('style.css')), '@media (min-width: 768px)');
+    const bar = /#action-bar \{[^}]*\}/s.exec(desktop);
+    assert.ok(bar, 'нет правила #action-bar в @media (min-width: 768px)');
+    assert.match(bar[0], /grid-template-columns: auto minmax\(0, 1fr\) auto;/);
+    assert.match(bar[0], /grid-template-areas: "town army turn";/);
+    assert.match(bar[0], /min-height: 64px;/, 'компактная строка дока ~64–68 px');
+    assert.match(bar[0], /padding: 6px 10px;/);
+    // Обёртка мобильной шторки на ПК прозрачна для сетки дока.
+    assert.match(desktop, /#action-bar #town-sheet \{\s*display: contents;\s*\}/);
+    // Левая зона — столбец построек.
+    assert.match(desktop, /#action-bar #town-build-zone \{[^}]*grid-area: town;[^}]*grid-template-columns: minmax\(0, 1fr\);/s);
+    // Центральная зона — ровно 4 равных слота найма в одну линию.
+    assert.match(
+      desktop,
+      /#action-bar \.town-controls \{[^}]*grid-area: army;[^}]*grid-template-columns: repeat\(4, minmax\(0, 1fr\)\);/s
+    );
+    // Правая зона — кнопка хода у самого края.
+    assert.match(desktop, /#action-bar #end-turn \{[^}]*grid-area: turn;[^}]*justify-self: end;/s);
+  });
+});
+
+describe('U1: телефон (max-width: 767px) — нижняя панель и шторка города', () => {
+  it('нижняя панель: слева переключатель #mobile-town-toggle, справа #end-turn', () => {
+    const mobile = mediaBlock(u1Css(readPublic('style.css')), '@media (max-width: 767px)');
+    const bar = /#action-bar \{[^}]*\}/s.exec(mobile);
+    assert.ok(bar, 'нет правила #action-bar в @media (max-width: 767px)');
+    assert.match(bar[0], /position: fixed;/);
+    assert.match(bar[0], /grid-template-columns: minmax\(0, 1fr\) auto;/);
+    assert.match(bar[0], /grid-template-areas: "toggle turn";/);
+    assert.match(mobile, /#action-bar #mobile-town-toggle \{[^}]*grid-area: toggle;[^}]*display: inline-flex;/s);
+    assert.match(mobile, /#action-bar #end-turn \{[^}]*grid-area: turn;[^}]*justify-self: end;/s);
+    assert.match(mobile, /#action-bar #town-toggle-badge \{/, 'индикатор доступных покупок');
+    assert.match(mobile, /#action-bar #town-toggle-badge\[hidden\] \{\s*display: none;\s*\}/);
+  });
+
+  it('шторка города и найма — всплывающая карточка над панелью', () => {
+    const mobile = mediaBlock(u1Css(readPublic('style.css')), '@media (max-width: 767px)');
+    const sheet = /#action-bar #town-sheet \{[^}]*\}/s.exec(mobile);
+    assert.ok(sheet, 'нет правила шторки в мобильном блоке');
+    assert.match(sheet[0], /position: absolute;/);
+    assert.match(sheet[0], /bottom: calc\(100% \+ 8px\);/);
+    assert.match(sheet[0], /display: none;/, 'по умолчанию шторка скрыта');
+    assert.match(sheet[0], /max-height: 62vh;/, 'карточка не съедает высоту карты');
+    assert.match(mobile, /body\.town-sheet-open #action-bar #town-sheet \{\s*display: grid;\s*\}/);
+    assert.match(mobile, /#action-bar #town-build-zone \{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/s);
+    assert.match(mobile, /#action-bar \.town-controls \{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/s);
+  });
+});
+describe('U1: клиент и стили — шторка, Esc, счётчик покупок, золотые цены', () => {
+  it('client.js: переключатель шторки, закрытие по Esc и клику мимо карточки', () => {
+    const client = readPublic('client.js');
+    assert.match(client, /getElementById\('mobile-town-toggle'\)/);
+    assert.match(client, /getElementById\('town-toggle-badge'\)/);
+    assert.match(client, /getElementById\('town-sheet'\)/);
+    assert.match(client, /function setTownSheetOpen\(open\)/);
+    assert.match(client, /classList\.toggle\('town-sheet-open', next\)/);
+    assert.match(client, /setAttribute\('aria-expanded', next \? 'true' : 'false'\)/);
+    assert.match(client, /townToggleBtn\.addEventListener\('click', \(\) => \{[\s\S]*?setTownSheetOpen\(!townSheetOpen\)/);
+    assert.match(client, /if \(!isTownSheetOpen\(\) \|\| event\.key !== 'Escape'\) return;/);
+    assert.match(client, /townSheetEl\.contains\(target\)/);
+  });
+
+  it('client.js: счётчик доступных покупок, зелёная подсветка построек и цены слотов', () => {
+    const client = readPublic('client.js');
+    assert.match(client, /function availableTownPurchases\(\)/);
+    assert.match(client, /function updateTownBadge\(\)/);
+    assert.match(client, /townToggleBadgeEl\.hidden = count <= 0;/);
+    assert.match(client, /function markBuiltBuildings\(me\)/);
+    assert.match(client, /classList\.toggle\('is-built'/);
+    assert.match(client, /me\.hasBarracks/);
+    assert.match(client, /me\.hasMageGuild/);
+    assert.match(client, /function setUnitSlotLabel\(button, label\)/);
+    assert.match(client, /nameEl\.className = 'unit-slot-name'/);
+    assert.match(client, /priceEl\.className = 'unit-slot-price'/);
+    assert.match(client, /t\('actionBar\.townToggleAria', \{ count \}\)/);
+    // Метка шторки и aria обновляются при смене языка.
+    assert.match(client, /setTextById\('town-toggle-label', 'actionBar\.townToggle'\)/);
+  });
+
+  it('style.css: слоты с иконками, золотая цена и зелёная галочка построек', () => {
+    const u1 = u1Css(readPublic('style.css'));
+    for (const icon of ['recruit-pikeman', 'recruit-archer', 'recruit-cavalry', 'recruit-mage']) {
+      assert.ok(u1.includes(`#action-bar #${icon}::before`), `нет иконки слота #${icon}`);
+    }
+    assert.match(u1, /#action-bar \.town-controls \.unit-slot-price \{[^}]*color: #f2cd6c;/s);
+    assert.match(u1, /#action-bar \.town-controls \.unit-slot-name \{[^}]*color: #e9f0e2;/s);
+    assert.ok(u1.includes('#action-bar #town-build-zone button.is-built::after'), 'нет галочки купленной постройки');
+    assert.ok(u1.includes("content: ' ✓'"));
+    assert.match(u1, /#action-bar #town-build-zone button\.is-built,[\s\S]*?border-color: rgba\(111, 208, 127, 0\.7\);/);
+  });
+
+  it('i18n: ключи шторки города есть в RU и EN', () => {
+    const i18n = readPublic('i18n.js');
+    for (const key of ['actionBar.townToggle', 'actionBar.townToggleAria']) {
+      const hits = (i18n.match(new RegExp(`'${key}':`, 'g')) || []).length;
+      assert.equal(hits, 2, `${key} должен быть в обоих словарях (RU и EN)`);
+    }
+  });
+});
+

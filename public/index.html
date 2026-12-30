@@ -211,18 +211,34 @@
     </section>
 
       <!-- Ступень J3: кнопки действий прямо под сценой (левая колонка) -->
+      <!-- Ступень U1: адаптивный фэнтези-док командира.
+           ПК (min-width: 768px) — три зоны в одну компактную строку: «Город» (#town-build-zone),
+           «Армия» (.town-controls, четыре слота найма) и «Ход» (#end-turn).
+           Телефон (max-width: 767px) — нижняя панель с кнопкой-шторкой #mobile-town-toggle
+           и постоянной кнопкой #end-turn; #town-sheet раскрывается карточкой над панелью. -->
       <div id="action-bar" class="action-bar panel">
-        <button id="end-turn" type="button">Завершить ход</button>
-        <div class="town-controls">
-          <button id="build-barracks" type="button">Построить казарму (-200)</button>
-          <button id="build-mage-guild" type="button">Построить Гильдию магов (-250)</button>
-          <button id="recruit-pikeman" type="button">Нанять пикинёра (-50)</button>
-          <button id="recruit-archer" type="button">Нанять стрелка (-100)</button>
-          <!-- J1: подписи #recruit-cavalry и #recruit-mage выставляет client.js (applyRussianLabels):
-               их английский текст в разметке закреплён старым test/new_units.test.js -->
-          <button id="recruit-cavalry" type="button">Recruit cavalry (-150)</button>
-          <button id="recruit-mage" type="button">Recruit mage (-200)</button>
+        <button id="mobile-town-toggle" class="town-toggle" type="button" aria-expanded="false" aria-controls="town-sheet" aria-label="Город и найм" data-i18n-aria-label="actionBar.townToggleAria">
+          <span class="town-toggle-ico" aria-hidden="true">🏰</span>
+          <span id="town-toggle-label" class="town-toggle-label" data-i18n="actionBar.townToggle">Город и найм</span>
+          <span id="town-toggle-badge" class="town-toggle-badge" hidden>0</span>
+        </button>
+        <div id="town-sheet" class="town-sheet">
+          <!-- Зона «Армия»: контейнер .town-controls (тег section, чтобы старые срезы разметки
+               до первого закрывающего блока оставались валидными). -->
+          <section class="town-controls">
+            <button id="recruit-pikeman" type="button">Нанять пикинёра (-50)</button>
+            <button id="recruit-archer" type="button">Нанять стрелка (-100)</button>
+            <!-- J1: подписи #recruit-cavalry и #recruit-mage выставляет client.js (applyRussianLabels):
+                 их английский текст в разметке закреплён старым test/new_units.test.js -->
+            <button id="recruit-cavalry" type="button">Recruit cavalry (-150)</button>
+            <button id="recruit-mage" type="button">Recruit mage (-200)</button>
+          </section>
+          <div id="town-build-zone" class="action-zone action-zone--town">
+            <button id="build-barracks" type="button">Построить казарму (-200)</button>
+            <button id="build-mage-guild" type="button">Построить Гильдию магов (-250)</button>
+          </div>
         </div>
+        <button id="end-turn" type="button">Завершить ход</button>
       </div>
     </div>
 

@@ -193,6 +193,10 @@ const recruitPikemanBtn = document.getElementById('recruit-pikeman');
 const recruitArcherBtn = document.getElementById('recruit-archer');
 const recruitCavalryBtn = document.getElementById('recruit-cavalry'); // H1
 const recruitMageBtn = document.getElementById('recruit-mage');       // H1
+// Ступень U1: адаптивный док действий — кнопка-шторка города и бейдж доступных покупок.
+const townToggleBtn = document.getElementById('mobile-town-toggle');
+const townToggleBadgeEl = document.getElementById('town-toggle-badge');
+const townSheetEl = document.getElementById('town-sheet');
 const waitBtn = document.getElementById('wait-btn');
 const mapPanel = document.getElementById('map-panel');
 // H2: панель выбора награды открытого сундука
@@ -316,12 +320,36 @@ updateRoomLabel();
 // тексты messages_ru.js, en — английский перевод). Имя applyRussianLabels сохранено для
 // совместимости: часть подписей в index.html исторически английская (их закрепляет старый
 // test/new_units.test.js), поэтому подписи выставляются из словаря при загрузке.
+// Ступень U1: слоты найма показывают название и золотую цену отдельными строками,
+// но текст кнопки остаётся дословно прежним («Нанять пикинёра (-50)»).
+const UNIT_SLOT_IDS = new Set(['recruit-pikeman', 'recruit-archer', 'recruit-cavalry', 'recruit-mage']);
+const UNIT_SLOT_PRICE_RE = /^(.*?)\s*(\(-\d+\))\s*$/;
+
+function setUnitSlotLabel(button, label) {
+  if (!button) return;
+  const match = UNIT_SLOT_PRICE_RE.exec(label);
+  if (!match) {
+    button.textContent = label;
+    return;
+  }
+  button.textContent = '';
+  const nameEl = document.createElement('span');
+  nameEl.className = 'unit-slot-name';
+  nameEl.textContent = match[1];
+  const priceEl = document.createElement('span');
+  priceEl.className = 'unit-slot-price';
+  priceEl.textContent = match[2];
+  button.append(nameEl, document.createTextNode(' '), priceEl);
+}
+
 function applyButtonLabels() {
   for (const id of Object.keys(BUTTON_LABELS)) {
     const el = document.getElementById(id);
     if (!el) continue;
     const key = BUTTON_LABEL_KEYS[id];
-    el.textContent = key ? t(key) : BUTTON_LABELS[id];
+    const label = key ? t(key) : BUTTON_LABELS[id];
+    if (UNIT_SLOT_IDS.has(id)) setUnitSlotLabel(el, label);
+    else el.textContent = label;
   }
 }
 function applyRussianLabels() {
@@ -478,6 +506,9 @@ function applyStaticLanguage() {
   setTextById('haste-btn', 'button.haste');
   setAttrById('battle-mana-bar', 'aria-label', 'battle.manaAria');
   applyButtonLabels();
+  // Ступень U1: подпись мобильной кнопки-шторки города и aria со счётчиком покупок.
+  setTextById('town-toggle-label', 'actionBar.townToggle');
+  updateTownBadge();
 
   // Панель героя
   setAttrById('hero-panel', 'aria-label', 'hero.panelAria');
@@ -2382,6 +2413,69 @@ function applySmartActionButtons() {
   for (const [button, unit] of RECRUIT_BUTTONS) {
     setSmartButton(button, recruitBlockHint({ player: me, cost: RECRUIT_COSTS[unit], baseHint }));
   }
+  // Ступень U1: зелёная подсветка купленных построек и счётчик доступных покупок.
+  markBuiltBuildings(me);
+  updateTownBadge();
+}
+
+// ---------------------------------------------------------------------------
+// Ступень U1: док действий — шторка города на телефоне, счётчик покупок и постройки
+// ---------------------------------------------------------------------------
+
+const TOWN_PURCHASE_BUTTONS = [
+  buildBarracksBtn,
+  buildMageGuildBtn,
+  recruitPikemanBtn,
+  recruitArcherBtn,
+  recruitCavalryBtn,
+  recruitMageBtn,
+];
+
+// Сколько покупок города доступно прямо сейчас (кнопки, которые не заблокированы).
+function availableTownPurchases() {
+  if (!state) return 0;
+  let count = 0;
+  for (const button of TOWN_PURCHASE_BUTTONS) {
+    if (button && !button.disabled) count += 1;
+  }
+  return count;
+}
+
+// Индикатор на кнопке-шторке #mobile-town-toggle и её aria-label.
+function updateTownBadge() {
+  const count = availableTownPurchases();
+  if (townToggleBadgeEl) {
+    townToggleBadgeEl.textContent = String(count);
+    townToggleBadgeEl.hidden = count <= 0;
+  }
+  if (townToggleBtn) {
+    townToggleBtn.classList.toggle('has-purchases', count > 0);
+    townToggleBtn.setAttribute('aria-label', t('actionBar.townToggleAria', { count }));
+  }
+}
+
+// Купленная постройка получает зелёную подсветку и галочку ✓ (CSS .is-built).
+function markBuiltBuildings(me) {
+  if (buildBarracksBtn) buildBarracksBtn.classList.toggle('is-built', Boolean(me && me.hasBarracks));
+  if (buildMageGuildBtn) buildMageGuildBtn.classList.toggle('is-built', Boolean(me && me.hasMageGuild));
+}
+
+let townSheetOpen = false;
+
+function isTownSheetOpen() {
+  return townSheetOpen;
+}
+
+// Мобильная шторка города и найма: body.town-sheet-open показывает карточку над панелью.
+function setTownSheetOpen(open) {
+  const next = Boolean(open);
+  townSheetOpen = next;
+  if (document.body) document.body.classList.toggle('town-sheet-open', next);
+  if (townToggleBtn) {
+    townToggleBtn.setAttribute('aria-expanded', next ? 'true' : 'false');
+    townToggleBtn.classList.toggle('is-open', next);
+  }
+  return townSheetOpen;
 }
 
 function updateControls() {
@@ -3226,6 +3320,8 @@ function renderAll(fx = null) {
     battlePanel.style.display = '';
     // Ступень J3: в бою городские кнопки под сценой скрыты (CSS body.battle-phase #action-bar)
     if (document.body) document.body.classList.add('battle-phase');
+    // Ступень U1: в бою мобильная шторка города закрывается.
+    if (townSheetOpen) setTownSheetOpen(false);
     lastBattle = state.battle;
     // Ступень G3: панель боя только что показана — буфер под её CSS-размер и DPR
     syncCanvasBuffers();
@@ -3939,6 +4035,8 @@ function setLobbyOpen(open) {
   // Ступень O1: цикл частиц фона живёт только в открытом лобби; при setLobbyOpen(false)
   // (вход в партию или режим наблюдателя) он полностью останавливается.
   syncLobbyParticles();
+  // Ступень U1: при возврате в лобби мобильная шторка города закрывается.
+  if (lobbyOpen && townSheetOpen) setTownSheetOpen(false);
 }
 
 // Форма ввода кода — пока комната не выбрана; блок ожидания — когда комната уже есть.
@@ -4753,6 +4851,35 @@ if (langSwitchEl) {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Ступень U1: мобильная шторка города и найма (кнопка #mobile-town-toggle)
+// ---------------------------------------------------------------------------
+
+if (townToggleBtn) {
+  townToggleBtn.addEventListener('click', () => {
+    playSfx('click');
+    setTownSheetOpen(!townSheetOpen);
+  });
+}
+
+// Повторный клик закрывает шторку, Esc — тоже; клик мимо карточки её прячет.
+document.addEventListener('keydown', (event) => {
+  if (!isTownSheetOpen() || event.key !== 'Escape') return;
+  setTownSheetOpen(false);
+});
+
+document.addEventListener(
+  'pointerdown',
+  (event) => {
+    if (!isTownSheetOpen()) return;
+    const target = event.target;
+    if (townSheetEl && target && typeof townSheetEl.contains === 'function' && townSheetEl.contains(target)) return;
+    if (townToggleBtn && target && typeof townToggleBtn.contains === 'function' && townToggleBtn.contains(target)) return;
+    setTownSheetOpen(false);
+  },
+  true
+);
+
 window.tbsDebug = {
   get sfxLog() {
     return getSfxLog();
@@ -4825,6 +4952,16 @@ window.tbsDebug = {
   // Ступень O2: переключить плотность частиц фона из консоли/смоука ('low' | 'medium' | 'high').
   setParticleQuality(quality) {
     return applyLobbyParticleQuality(quality);
+  },
+  // Ступень U1: состояние дока действий (мобильная шторка и доступные покупки) для смоука.
+  get actionBar() {
+    const me = state && Array.isArray(state.players) ? state.players.find((p) => p.id === myPlayerId) : null;
+    return {
+      sheetOpen: townSheetOpen,
+      purchases: availableTownPurchases(),
+      built: { barracks: Boolean(me && me.hasBarracks), mageGuild: Boolean(me && me.hasMageGuild) },
+      badge: townToggleBadgeEl ? townToggleBadgeEl.textContent : null,
+    };
   },
   // Ступень N2: режим наблюдателя и список идущих партий (для живого смоука).
   get spectator() {
