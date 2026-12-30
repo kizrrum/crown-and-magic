@@ -4,12 +4,16 @@
 // Поддерживаемые языки: ru, en; задел под zh и es — PLANNED_LANGUAGES и LANGUAGE_META
 // (чтобы добавить язык, достаточно словаря в DICTIONARIES и строки в SUPPORTED_LANGUAGES).
 // Выбор хранится в localStorage под ключом cm:lang; если сохранения нет —
-// язык определяется по window.navigator.languages / language, иначе ru.
+// язык определяется по navigator.language: локали ru-* дают 'ru',
+// все остальные — 'en' (базовый язык проекта для международной аудитории).
 
 export const SUPPORTED_LANGUAGES = Object.freeze(['ru', 'en']);
 export const LANGUAGES = SUPPORTED_LANGUAGES;
 export const PLANNED_LANGUAGES = Object.freeze(['zh', 'es']);
+// Язык-фолбэк словаря и язык по умолчанию там, где браузера нет (Node, тесты).
 export const DEFAULT_LANGUAGE = 'ru';
+// Язык браузера, если его локаль не русская: 'en' — базовый язык проекта.
+export const FALLBACK_LANGUAGE = 'en';
 export const LANGUAGE_STORAGE_KEY = 'cm:lang';
 
 // Подписи переключателя и человекочитаемые названия языков (в т.ч. для будущих zh/es).
@@ -867,23 +871,28 @@ export function saveStoredLanguage(language, storage) {
   return normalized;
 }
 
-// Первый поддерживаемый язык из navigator.languages / navigator.language (или null).
+// Язык по браузеру: 'ru' только если navigator.language начинается с 'ru'
+// ('ru', 'ru-RU', 'ru_RU'); любая другая локаль (en-US, de-DE, zh-CN, uk-UA…)
+// даёт 'en'. Если у navigator нет ни language, ни languages — null (решает вызывающий).
 export function matchNavigatorLanguage(nav) {
   if (!nav || typeof nav !== 'object') return null;
-  const candidates = [];
-  if (Array.isArray(nav.languages)) {
-    for (const item of nav.languages) candidates.push(item);
+  let tag = typeof nav.language === 'string' ? nav.language : '';
+  if (!tag.trim() && Array.isArray(nav.languages)) {
+    for (const item of nav.languages) {
+      if (typeof item === 'string' && item.trim()) {
+        tag = item;
+        break;
+      }
+    }
   }
-  if (typeof nav.language === 'string') candidates.push(nav.language);
-  for (const candidate of candidates) {
-    const normalized = normalizeLanguage(candidate);
-    if (normalized) return normalized;
-  }
-  return null;
+  if (!tag.trim()) return null;
+  return normalizeLanguage(tag) === 'ru' ? 'ru' : FALLBACK_LANGUAGE;
 }
 
 /**
- * Выбор языка: сохранение в localStorage (cm:lang) → navigator → ru.
+ * Выбор языка: сохранение в localStorage (cm:lang) → язык браузера → ru/en.
+ * Браузер есть: 'ru' для локалей ru-*, 'en' для всех остальных.
+ * Браузера нет (Node, тесты): остаётся DEFAULT_LANGUAGE ('ru') — прежнее поведение.
  * options.storage / options.navigator можно подменить в тестах (в т.ч. null).
  */
 export function detectLanguage(options = {}) {
@@ -892,7 +901,8 @@ export function detectLanguage(options = {}) {
   const nav = Object.prototype.hasOwnProperty.call(opts, 'navigator') ? opts.navigator : browserNavigator();
   const stored = readStoredLanguage(storage);
   if (stored) return stored;
-  return matchNavigatorLanguage(nav) || DEFAULT_LANGUAGE;
+  if (!nav || typeof nav !== 'object') return DEFAULT_LANGUAGE;
+  return matchNavigatorLanguage(nav) || FALLBACK_LANGUAGE;
 }
 
 export function getLanguage() {

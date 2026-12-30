@@ -57,6 +57,7 @@ test('i18n: поддерживаемые языки, ключ localStorage и з
   assert.deepEqual([...i18n.SUPPORTED_LANGUAGES], ['ru', 'en']);
   assert.deepEqual([...i18n.LANGUAGES], ['ru', 'en']);
   assert.equal(i18n.DEFAULT_LANGUAGE, 'ru');
+  assert.equal(i18n.FALLBACK_LANGUAGE, 'en');
   assert.equal(i18n.LANGUAGE_STORAGE_KEY, 'cm:lang');
   assert.ok(Array.isArray(i18n.PLANNED_LANGUAGES));
   assert.ok(i18n.PLANNED_LANGUAGES.includes('zh'));
@@ -203,7 +204,7 @@ test('i18n: словари ru и en полны, без пустых строк �
   assert.match(en['rules.goal1'], /<b>Goal:<\/b>/);
 });
 
-test('i18n: нормализация тега и автоопределение языка (localStorage → navigator → ru)', async () => {
+test('i18n: нормализация тега и автоопределение языка (localStorage → navigator.language → ru/en)', async () => {
   const i18n = await loadPublic('i18n.js');
   assert.equal(i18n.normalizeLanguage('en'), 'en');
   assert.equal(i18n.normalizeLanguage('EN-us'), 'en');
@@ -224,7 +225,7 @@ test('i18n: нормализация тега и автоопределение 
   // Невалидное сохранение игнорируется — берётся navigator.
   const invalid = createStorage({ 'cm:lang': 'de' });
   assert.equal(i18n.detectLanguage({ storage: invalid, navigator: { language: 'en-US' } }), 'en');
-  // Нет сохранения — navigator.language / languages.
+  // Нет сохранения — решает язык браузера: ru-локали → 'ru', все остальные → 'en'.
   assert.equal(
     i18n.detectLanguage({ storage: null, navigator: { language: 'ru-RU', languages: ['ru-RU', 'en-US'] } }),
     'ru'
@@ -233,9 +234,20 @@ test('i18n: нормализация тега и автоопределение 
     i18n.detectLanguage({ storage: null, navigator: { language: 'de-DE', languages: ['de-DE', 'en-GB'] } }),
     'en'
   );
-  assert.equal(i18n.detectLanguage({ storage: null, navigator: { language: 'de-DE' } }), 'ru');
+  // Русскими считаются только локали, начинающиеся с 'ru' (любой регистр и разделитель).
+  for (const tag of ['ru', 'RU', 'ru-RU', 'RU-ru', 'ru_RU', ' ru-BY ']) {
+    assert.equal(i18n.detectLanguage({ storage: null, navigator: { language: tag } }), 'ru', `ru-локаль: ${tag}`);
+  }
+  // Международная аудитория: любая другая локаль даёт базовый английский.
+  for (const tag of ['de-DE', 'en-US', 'zh-CN', 'uk-UA', 'fr', 'es-ES']) {
+    assert.equal(i18n.detectLanguage({ storage: null, navigator: { language: tag } }), 'en', `не-ru локаль: ${tag}`);
+  }
+  // Пустой language — берётся первый язык из languages; без данных о языке — 'en'.
+  assert.equal(i18n.detectLanguage({ storage: null, navigator: { languages: ['ru-RU', 'en-US'] } }), 'ru');
+  assert.equal(i18n.detectLanguage({ storage: null, navigator: { language: '', languages: ['en-GB'] } }), 'en');
+  // Браузера нет вовсе (Node, юнит-тесты) — прежний DEFAULT_LANGUAGE.
   assert.equal(i18n.detectLanguage({ storage: null, navigator: null }), 'ru');
-  assert.equal(i18n.detectLanguage({ storage: null, navigator: {} }), 'ru');
+  assert.equal(i18n.detectLanguage({ storage: null, navigator: {} }), 'en');
   // Сбой localStorage не должен ломать определение языка.
   const brokenStorage = {
     getItem() {

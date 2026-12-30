@@ -1,601 +1,700 @@
-# Crown & Magic — правила игры простыми словами
+# Crown & Magic — the rules in plain words
 
-Это полные правила игры для игроков. Они написаны простым языком — даже если тебе 11 лет, всё будет понятно. Слова, которые могут встретиться впервые, объясняются в «Словарике» в конце.
+**English** · [Русский](rules.ru.md)
 
-Технические подробности для взрослых и программистов — в `README.md`.
+These are the complete rules for players. They are written in simple language, and any word you meet for the first time is explained in the glossary at the end.
 
----
-
-## 1. Что это за игра?
-
-Crown & Magic — пошаговая стратегия для одного игрока против ИИ или для **двух игроков** (на одном компьютере в двух окнах браузера или по сети — по ссылке-приглашению).
-
-У тебя есть **герой**, немного золота и маленькая армия. У соперника — такой же герой и такая же армия. Вы по очереди ходите по большой карте:
-
-- путешествуете по клеточкам;
-- захватываете шахты, чтобы получать золото;
-- открываете сундуки с наградой;
-- строите казарму и нанимаете солдат;
-- сражаетесь с монстрами и друг с другом.
-
-**Цель:** разбить армию соперника в бою. Если твоя армия полностью погибнет в бою с монстрами — ты проигрываешь, а победа достаётся сопернику (даже если он с тобой не сражался).
+Technical details for grown-ups and programmers are in [`README.md`](README.md).
 
 ---
 
-## 2. Как начать играть
+## 1. What kind of game is this?
 
-1. Взрослый запускает игру на компьютере (команда для запуска — в конце правил, в разделе «Для взрослых»). Игра открывается в браузере по адресу `http://localhost:3000/`.
-2. **Окно 1:** открой `http://localhost:3000/`. Выбери цвет знамени (например, «Синий») и нажми **«Создать комнату»**.
-3. Появится код комнаты (например, `cm-4821`) и ссылка-приглашение. Нажми **«Скопировать ссылку-приглашение»**.
-4. **Окно 2:** открой эту ссылку во втором окне. Лучше всего — в другом браузере или в режиме «Инкогнито» (так окна не мешают друг другу). Можно и просто ввести код комнаты во втором окне и нажать **«Войти»**.
-5. Как только второй игрок войдёт, партия начнётся сразу: лобби закроется, и вы увидите карту.
+Crown & Magic is a turn-based strategy game for one player against the AI or for **two players** (on one computer in two browser windows, or over the network via an invite link).
 
-Что полезно знать сразу:
+You have a **hero**, a little gold and a small army. Your opponent has the same. You take turns on a big map:
 
-- **Комната** — это отдельная партия со своим кодом. В одной комнате может быть только два игрока.
-- **F5** (обновить страницу) в той же вкладке возвращает тебя в **ту же самую партию** на твоё место. Ничего не теряется.
-- **Новая вкладка или окно «Инкогнито»** — это уже **новый игрок**. В комнату, где партия уже началась, он попасть не может.
-- Чтобы начать **новую партию**, проще всего нажать «Создать комнату» и получить новый код. Старый код от уже идущей партии не подойдёт (подробнее — в разделе 11).
-- **Хочешь играть один?** Нажми в лобби **«Играть против ИИ»** — тогда партия начнётся сразу, а вторым игроком станет робот (у него всегда красное знамя, поэтому красный цвет выбрать нельзя). Он сам делает свои ходы после твоего **«Завершить ход»** (`End turn`), а что он сделал, видно в логе строкой «Ход ИИ: … · теперь ходит p1».
+- travelling from tile to tile;
+- capturing mines to earn gold;
+- opening treasure chests;
+- visiting shrines to find artifacts;
+- building a barracks and recruiting soldiers;
+- fighting monsters and each other.
+
+**The goal:** destroy your opponent's army in battle. If your whole army dies to monsters, you lose and your opponent wins — even if they never fought you.
 
 ---
 
-## 3. Карта и что на ней есть
+## 2. Getting started
 
-Карта большая: **24 клетки в ширину и 18 в высоту**. Целиком она не помещается на экран — видно «окошко» 16×12 клеток, а камера двигается за твоим героем (как двигать карту — в разделе 10).
+1. A grown-up starts the game on a computer (the command is at the end of these rules, in "For grown-ups"). The game opens in the browser at `http://localhost:3000/`.
+2. **Window 1:** open `http://localhost:3000/`. Pick a banner colour (for example "Blue") and press **Create room**.
+3. A room code appears (for example `cm-4821`) together with an invite link. Press **Copy invite link**.
+4. **Window 2:** open that link in a second window — ideally in another browser or in a private window, so the two windows do not get in each other's way. You can also just type the room code in the second window and press **Join**.
+5. As soon as the second player joins, the game starts: the lobby closes and you see the map.
 
-Карта **зеркальная**: что есть на твоей стороне, то же самое есть на стороне соперника. Поэтому шансы равны.
+A few things worth knowing from the start:
 
-Ты всегда видишь своего героя и то, что находится рядом с ним. Далёкие клетки закрыты туманом войны (раздел 9).
+- **A room** is one game with its own code. A room holds exactly two players.
+- **F5** (reload) in the same tab returns you to **the very same game** in your seat. Nothing is lost.
+- **A new tab or a private window** is a **new player**. They cannot enter a room where the game has already started.
+- To start **a new game**, simply press **Create room** and get a new code. An old code of a running game will not do (see section 15).
+- **Playing alone?** Press **Play vs AI** in the lobby and choose a difficulty — **Easy**, **Normal** or **Hard** (section 12 explains what changes). The game starts at once and a bot takes the second seat (it always plays red, so you cannot pick red). It makes its moves after your **End turn**, and the log shows what it did as "AI turn: … · now p1 to move".
+- **Want to watch?** Every game in progress is listed in the lobby under **Live games**. Press **Watch** to open it as a spectator: you see the map without fog of war and the active player's hero, army, mana, gold and mines, but you cannot make any moves.
+---
 
-Что встречается на карте:
+## 3. The map and what is on it
 
-| Что это | Сколько | Зачем нужно |
+The map is big: **24 tiles wide and 18 tiles high**. It does not fit on the screen — you see a 16×12 tile window, and the camera follows your hero (see section 14 for moving the camera).
+
+The map is **mirror-symmetric**: whatever is on your side is also on your opponent's side, so the chances are even.
+
+You always see your hero and what is next to them. Distant tiles are hidden by the fog of war (section 13).
+
+What you find on the map:
+
+| What it is | How many | What it is for |
 | --- | --- | --- |
-| **Герой** | 2 (по одному у игрока) | Твоя главная фишка. Герой ходит по карте и ведёт армию в бой. Один герой стоит рядом с левым верхним углом, второй — рядом с правым нижним. |
-| **Город** | 2 | Твой стартовый домик с флажком. Это твой дом на карте; вокруг него тоже открывается часть карты. |
-| **Лес** | 8 клеток | Через лес **нельзя** ходить. Лес — как стена. |
-| **Шахта** | 6 | Встанешь на шахту — она становится твоей и приносит золото в конце каждого твоего хода. |
-| **Сундук** | 4 | Встанешь на сундук — откроешь его и выберешь награду: золото или новый уровень героя. |
-| **Монстр** | 12 клеток | Нажмёшь на клетку с монстром — начнётся бой. Победишь — монстр исчезнет, а его клетка достанется тебе. |
+| **Hero** | 2 (one per player) | Your main piece. The hero travels the map and leads the army into battle. One hero starts near the top-left corner, the other near the bottom-right. |
+| **Town** | 2 | Your starting home with a flag. It is your base on the map, and it also reveals part of the map around it. |
+| **Forest** | 8 tiles | You **cannot** walk through forest. Forest is a wall. |
+| **Mine** | 6 | Step on a mine and it becomes yours, paying gold at the end of each of your turns. |
+| **Chest** | 4 | Step on a chest to open it and choose a reward: gold or a hero level. |
+| **Shrine** | 4 | Step on a shrine to receive a permanent artifact (section 9). |
+| **Monsters** | 12 tiles | Click a monster tile to start a battle. Win and the monster disappears, leaving the tile to you. |
 
-**Какие бывают монстры:**
+**The monster stacks are:**
 
-- 4 клетки с одинокими гоблинами (по 3 гоблина);
-- 2 клетки со стрелками (по 2 стрелка);
-- 2 клетки с отрядом «5 гоблинов + 2 стрелка» — они охраняют шахты;
-- 2 клетки с отрядом «3 гоблина + 3 гоблина + 2 стрелка» — стража прохода;
-- 2 клетки с сильным отрядом «4 гоблина + 2 кавалерии + 1 маг».
+- 4 tiles with lone goblins (3 goblins each);
+- 2 tiles with archers (2 archers each);
+- 2 tiles with "5 goblins + 2 archers" — they guard the mines;
+- 2 tiles with "3 goblins + 3 goblins + 2 archers" — guards of the passages;
+- 2 tiles with a strong stack of "4 goblins + 2 cavalry + 1 mage".
 
-**Монстры никуда не ходят по карте.** Они стоят на своих клетках и ждут, пока кто-нибудь на них нападёт. В бою монстры сражаются сами (за них всё делает сервер).
+**Monsters never move around the map.** They stand on their tiles and wait for someone to attack them. In battle they fight on their own (the server plays for them).
 
----
-
-## 4. Твой герой и панели на экране
-
-Рядом с картой (в боковой колонке) находятся панели с полезными данными.
-
-**Панель «Герой»:**
-
-- **Портрет** в твоём цвете.
-- **Золото** — сколько у тебя денег.
-- **Шахт** — сколько шахт ты захватил.
-- **Доход** — `+100 / ход` за каждую твою шахту (если у тебя 2 шахты, в конце хода получишь +200 золота).
-- **Шаги** — `X/8`: сколько очков перемещения осталось у героя в этом ходу.
-- **Армия** — список твоих отрядов с иконками и количеством солдат. Внизу — `Всего: N` (сколько всего солдат). В бою здесь показаны текущие стеки с подписью «в бою — текущие потери».
-- **HP** и **Мана** — полоски здоровья и маны героя.
-- **Уровень** и **Бонус** — уровень героя и прибавка к атаке/защите его солдат в бою.
-
-Важно: в этой версии игры **полоска HP героя не уменьшается** — герой не получает раны на карте. Партия заканчивается, когда в бою погибает **вся армия** героя. Поэтому следи не за HP героя, а за своими солдатами.
-
-**Панель «Статус»:**
-
-- плашка **«Твой ход»** (зелёная) или **«Ход соперника»** (серая);
-- твой номер: `p1` (первый игрок) или `p2` (второй);
-- чей сейчас ход, сколько у тебя золота, где стоит герой, сколько твоих шахт, есть ли казарма, сколько действий на карте уже сделано, сколько маны.
-
-**Миникарта** — маленькая копия всей карты. С туманом войны на неразведанных клетках ничего не видно; на разведанных под вуалью видны шахты, города и сундуки, а монстры и герой соперника — только на видимых клетках; твой герой виден всегда. Белая рамка показывает, какая часть карты сейчас в окне. **Клик по миникарте двигает камеру, а не героя!**
-
-**Панель «События»** (в боковой колонке; на узком экране — ниже) — сюда записывается всё, что происходит: чей ход, кто что сделал, и почему игра сказала «нельзя».
-
-**В шапке экрана:** кнопка **«Правила»** открывает встроенный экран правил, переключатель **RU/EN** меняет язык интерфейса (выбор запоминается в браузере), кнопка **🔊 / 🔇** включает и выключает звук.
+If you tick **Random map** in the lobby, the game builds a fresh mirror-symmetric 24×18 layout before the start: the towns and heroes stay in their corners, while forests, mines, chests, shrines and monster stacks are placed anew. The generator checks that every walkable tile can be reached from your hero, so a random map is never cut in half.
 
 ---
 
-## 5. Как ходить по карте
+## 4. Your hero and the panels on the screen
 
-Игроки ходят **по очереди**. В свой ход ты можешь:
+Next to the map (in the side column) you find panels with useful information.
 
-- водить героя по карте;
-- строить казарму;
-- нанимать солдат;
-- выбирать награду сундука.
+**The "Hero" panel:**
 
-Когда закончил дела — нажимаешь **«Завершить ход»** (`End turn`), и ход переходит сопернику.
+- **Portrait** in your colour.
+- **Gold** — how much money you have.
+- **Mines** — how many mines you hold.
+- **Income** — `+100 / turn` per mine (with two mines you get +200 gold at the end of your turn).
+- **Moves** — `X/8`: how many movement points your hero has left this turn.
+- **Army** — your stacks with icons and creature counts. At the bottom — `Total: N` (all creatures together). In battle the panel shows the current stacks with the note "in battle — current losses".
+- **HP** and **Mana** — the hero's health and mana bars.
+- **Level**, **XP** and **Bonus** — the hero's level, experience progress and the attack/defense bonus their soldiers get in battle.
+- **Skills** and **Artifacts** — what your hero has learned and found so far.
 
-### Шаги героя
+Note: in this version the hero's **HP bar does not go down** — heroes are never wounded on the map. A game ends when the hero's **whole army** dies in battle, so keep an eye on your soldiers rather than on the hero's HP.
 
-- У героя **8 очков шагов** на каждый твой ход.
-- **Один клик по клетке** — герой идёт к ней. Один раз кликнуть можно не дальше чем на **5 клеток** и не дальше, чем у тебя осталось шагов.
-- Каждая пройденная клетка тратит **1 очко**. Расстояние считается **по клеточкам**: только вправо, влево, вверх и вниз. Наискосок считать нельзя!
+**The "Status" panel:**
 
-**Пример.** Герой стоит в клетке (1,1), а ты нажимаешь на (3,2). Считаем: 2 шага вправо + 1 шаг вниз = **3 клетки**. Значит, из 8 шагов останется 5. За этот ход можно сходить ещё куда-нибудь, пока шаги не закончатся.
+- the **Your turn** badge (green) or **Opponent's turn** badge (grey);
+- your number: `p1` (first player) or `p2` (second);
+- whose turn it is, your gold, where your hero stands, how many mines you own, whether you have a barracks, how many actions you have taken and how much mana you have.
 
-Ещё пример: у тебя осталось 2 шага. Нажать можно только на клетку, до которой не больше 2 клеток. Если нажать дальше — игра скажет «Недостаточно очков хода» (код `not_enough_moves` виден в консоли браузера).
+**The minimap** is a small copy of the whole map. Unexplored tiles are black; on explored tiles you see mines, towns, chests and shrines under a veil, while monsters and the opponent's hero show up only on visible tiles; your own hero is always visible. A white frame marks the part of the map you are looking at. **Clicking the minimap moves the camera, not your hero!**
 
-В конце своего хода (после **«Завершить ход»**) шаги снова становятся **8/8**.
+**The "Events" panel** (in the side column, or below on narrow screens) records everything that happens: whose turn it is, who did what, and why the game said "no".
 
-### Куда можно и нельзя наступать
-
-- **Лес** — нельзя. Лес непроходим.
-- **Пустая клетка** — можно.
-- **Шахта** — можно. Она сразу становится твоей (даже если до этого была чужой!).
-- **Сундук** — можно. Сундук откроется, и нужно будет выбрать награду.
-- **Монстр** — можно. Начнётся бой с этим монстром. Герой пока остаётся на месте; если победишь — встанет на клетку монстра, а монстр исчезнет.
-- **Герой соперника** — можно. Начнётся бой между вашими армиями (PvP-бой).
-
-Важно только то, **куда** ты нажал. Промежуточные клетки на пути не важны — герой «перепрыгивает» через них, как будто считает клеточки по прямой. Нельзя нажать только на сам лес, на клетку за пределами карты или слишком далеко.
-
-**Подсказки на карте:** доступные клетки подсвечиваются светлым квадратом. Когда наводишь мышку на монстра или героя соперника в пределах досягаемости, появляется красная рамка. Если сомневаешься, можно ли так сходить, — попробуй: окончательно всё равно проверит сервер.
-
-**Пока идёт анимация** (герой едет, солдаты бьют), кнопки не работают — подожди секунду, пока всё доиграет. Это не поломка, а правило: сначала досмотри мультик, потом делай следующий ход.
+**In the header:** the **Rules** button opens the built-in rules screen, the **RU/EN** switch changes the interface language (your choice is remembered in the browser; on your first visit the language is picked from your browser settings), and the **🔊 / 🔇** button turns sound on and off.
 
 ---
 
-## 6. Золото, шахты, казарма и солдаты
+## 5. Moving around the map
 
-В начале партии у каждого игрока:
+Players take turns. During your turn you can:
 
-- **500 золота**;
-- **10 пикинёров**;
-- **0 шахт**;
-- казармы **нет**;
-- **9 маны** (максимум);
-- **8 шагов**;
-- **1 уровень** героя.
+- move your hero around the map;
+- build a barracks or a Mage Guild;
+- recruit soldiers;
+- choose a chest reward;
+- pick a skill after a level-up.
 
-### Шахты и золото
+When you are done, press **End turn** and the turn passes to your opponent.
 
-Встань героем на шахту — она станет твоей (на клетке появится твой флажок). В конце каждого своего хода (когда нажимаешь **«Завершить ход»**) каждая твоя шахта приносит **+100 золота**.
+### Hero movement
 
-Шахту можно отбить: если герой соперника встанет на твою шахту, она станет его. Так что шахты — это ещё и маленькие крепости, за которые стоит держаться.
+- A hero has **8 movement points** every turn.
+- **One click on a tile** sends the hero there. A single click can go no further than **5 tiles** and no further than the movement points you have left.
+- Every tile travelled costs **1 point**. Distance is counted **along the grid**: only right, left, up and down — never diagonally.
 
-### Казарма
+**Example.** Your hero stands on (1,1) and you click (3,2). That is 2 steps right plus 1 step down = **3 tiles**, so 5 of your 8 points are left. You can keep walking this turn until the points run out.
 
-Кнопка **«Построить казарму (-200)»** (`Build barracks (-200)`) строит казарму за 200 золота. Казарма бывает **одна на игрока**, и построить её можно в любой момент своего хода на карте (когда сейчас твой ход и не идёт бой).
+Another example: with 2 points left you can only click a tile at most 2 tiles away. Click further and the game answers "Not enough movement points" (the code `not_enough_moves` appears in the browser console).
 
-Без казармы солдат нанимать нельзя.
+At the start of your next turn (after **End turn**) your movement is back to **8/8**.
 
-### Найм солдат
+### Where you can and cannot go
 
-Когда казарма построена, можно нанимать солдат — тоже в любой момент своего хода на карте, пока хватает золота:
+- **Forest** — no. Forest is impassable.
+- **Empty tile** — yes.
+- **Mine** — yes. It immediately becomes yours (even if it belonged to your opponent!).
+- **Chest** — yes. The chest opens and you have to pick a reward.
+- **Shrine** — yes. You receive an artifact (section 9).
+- **Monster** — yes. A battle starts. Your hero stays put for now; if you win, they take the monster's tile and the monster is gone.
+- **Opponent's hero** — yes. A PvP battle between your armies starts.
 
-| Кнопка | Кто это | Цена | Чем хорош |
+Only the **destination** matters. Tiles in between do not block you — the hero "jumps" over them, counting tiles as if walking in a straight grid line. You cannot click forest itself, a tile outside the map, or a tile that is too far away.
+
+**Hints on the map:** reachable tiles are highlighted with a light square. Hovering over a monster or the opponent's hero within reach shows a red frame. If you are unsure whether a move is allowed, just try it: the server checks every move anyway.
+
+**While an animation is playing** (the hero walks, soldiers strike) the buttons do not respond — wait a second until it finishes. That is not a bug but a rule: watch the show first, then make the next move.
+
+---
+
+## 6. Gold, mines, barracks and soldiers
+
+At the start of a game each player has:
+
+- **500 gold**;
+- **10 pikemen**;
+- **0 mines**;
+- **no** barracks;
+- **9 mana** (the maximum);
+- **8 movement points**;
+- hero **level 1** (0 XP).
+
+### Mines and gold
+
+Step on a mine with your hero and it becomes yours (your flag appears on the tile). At the end of each of your turns (when you press **End turn**) every mine you own pays **+100 gold**.
+
+A mine can be taken back: if your opponent's hero steps on your mine, it becomes theirs. Mines are small fortresses worth holding on to.
+
+### Barracks and Mage Guild
+
+The **Build barracks (-200)** button builds a barracks for 200 gold. A player can have **one** barracks, and it can be built at any moment of your turn on the map (when it is your turn and no battle is running).
+
+Without a barracks you cannot recruit soldiers.
+
+The **Build Mage Guild (-250)** button (250 gold, available after the barracks) adds the second town building and unlocks the second-circle spells — **Lightning** and **Haste** (section 11).
+
+### Recruiting soldiers
+
+Once the barracks is built you can recruit at any moment of your turn on the map, as long as you have the gold:
+
+| Button | Who it is | Cost | What it is good for |
 | --- | --- | --- | --- |
-| «Нанять пикинёра (-50)» (`Recruit pikeman (-50)`) | Пикинёр | 50 золота | Надёжный боец для ближнего боя |
-| «Нанять стрелка (-100)» (`Recruit archer (-100)`) | Стрелок | 100 золота | Стреляет издалека, на 3 клетки |
-| «Нанять кавалерию (-150)» (`Recruit cavalry (-150)`) | Кавалерия | 150 золота | Быстрая и самая инициативная — ходит первой в бою |
-| «Нанять мага (-200)» (`Recruit mage (-200)`) | Маг | 200 золота | Бьёт далеко (на 4 клетки) и не боится ближнего боя |
+| **Recruit pikeman (-50)** | Pikeman | 50 gold | Dependable melee fighter |
+| **Recruit archer (-100)** | Archer | 100 gold | Shoots from a distance, 3 tiles |
+| **Recruit cavalry (-150)** | Cavalry | 150 gold | Fast and the most initiative — acts first in battle |
+| **Recruit mage (-200)** | Mage | 200 gold | Strikes far (4 tiles) and does not fear melee |
 
-Каждый найм добавляет **одного** солдата в отряд этого типа. Если такого отряда ещё нет — появится новый отряд из одного солдата.
+Every recruit adds **one** creature to the stack of that type. If you have no such stack yet, a new stack of one creature appears.
 
-### «Завершить ход» (End turn) — конец хода
+### End turn — the end of your turn
 
-Когда нажимаешь **«Завершить ход»**:
+When you press **End turn**:
 
-1. Ты получаешь **+100 золота за каждую свою шахту**.
-2. Ты получаешь **+2 маны** (но не больше 9).
-3. Твои шаги восстанавливаются до **8/8**.
-4. Ход переходит сопернику.
+1. You get **+100 gold for every mine you own**.
+2. You get **+2 mana** (never above 9).
+3. Your movement points are restored to **8/8**.
+4. The turn passes to your opponent.
 
-**«Завершить ход»** не сработает, если сейчас не твой ход, если идёт бой, если партия уже закончилась или если ты только что открыл сундук и ещё не выбрал награду.
+**End turn** will not work if it is not your turn, if a battle is running, if the game is over, or if you have just opened a chest and have not picked a reward yet.
+---
+
+## 7. Chests, experience and hero levels
+
+There are 4 chests on the map. When your hero steps on a chest, it opens and a reward panel appears with two buttons:
+
+- **Gold (+300)** — you get 300 gold at once;
+- **Experience (+1 level)** — your hero gains a level.
+
+You must pick **exactly one** reward. Until you do, nothing else is allowed (not even **End turn**): the game says "Choose your chest reward first" (the code `reward_pending` shows up in the console).
+
+**What does a level give?** Every level above the first gives **+1 attack and +1 defense** to all your soldiers in battle. The bonus applies from the next battle onwards (a battle already in progress does not change). Monsters never get the bonus; in PvP each player's stacks benefit only from their own hero's level.
+
+Levels can be stacked: open two chests and take experience twice and your hero reaches level 3, giving their soldiers +2 attack and defense.
+
+**Experience from battles.** Heroes also earn XP for winning battles. The level thresholds are 100, 250, 450 and 700 XP, then 300 XP per level — the XP bar in the hero panel shows how far you are from the next level.
+
+**Every new level also lets you choose a skill** (section 8): the game offers two of them and you pick one.
 
 ---
 
-## 7. Сундуки и уровень героя
+## 8. Hero skills
 
-На карте 4 сундука. Когда герой встаёт на сундук, сундук открывается и появляется панель награды с двумя кнопками:
+When your hero reaches a new level, the game offers you **two skills** to choose from. A skill can be raised up to three ranks: **Basic**, **Advanced** and **Expert**. Once a skill reaches Expert it is no longer offered, so you keep collecting the others.
 
-- **«Золото (+300)»** — ты сразу получаешь 300 золота;
-- **«Опыт (+1 уровень)»** — уровень твоего героя увеличивается на 1.
+There are four skills:
 
-Нужно выбрать **ровно одну** награду. Пока не выберешь, ничего другого делать нельзя (даже нажать «Завершить ход») — игра скажет «Сначала выберите награду за сундук» (код `reward_pending` виден в консоли).
+| Skill | What it does |
+| --- | --- |
+| **Logistics** | +1 movement point per rank (Expert: +3 points per turn) |
+| **Wisdom** | +3 maximum mana per rank, plus +1 mana regeneration at the end of your turn |
+| **Leadership** | +10% Luck and Morale chance per rank |
+| **Offense** | +1 attack to all your stacks per rank; from Advanced onwards also +1 initiative |
 
-**Что даёт уровень?** Каждый уровень выше первого даёт **+1 к атаке и +1 к защите** всех твоих солдат в бою. Бонус действует со следующего боя (в бою, который уже идёт, ничего не меняется). На монстров бонус не распространяется; в PvP отряды каждого игрока получают бонус только от уровня своего героя.
-
-Уровни можно копить: открыл два сундука и оба раза выбрал опыт — герой станет 3-го уровня, и его солдаты получат +2 к атаке и защите.
+Your hero's skills are listed in the hero panel. The choice is permanent — a skill cannot be swapped later.
 
 ---
 
-## 8. Бой — самое интересное
+## 9. Shrines and artifacts
 
-### Когда начинается бой
+There are 4 shrines on the map. When your hero steps on a shrine, it grants a **permanent artifact** — you do not choose, the shrine gives you the next artifact you do not own yet. Artifacts work until the end of the game:
 
-- Ты нажал на клетку с **монстром** — бой с монстрами (ими управляет сервер).
-- Ты нажал на клетку с **героем соперника** — PvP-бой (соперник управляет своей армией сам).
+| Artifact | What it does |
+| --- | --- |
+| **Blade of Fury** | +2 attack for all your stacks in battle |
+| **Titan's Shield** | +2 defense for all your stacks in battle |
+| **Boots of Speed** | +2 maximum movement points (so 10 per turn instead of 8) |
+| **Amulet of Luck and Valour** | +15% Luck and Morale chance |
 
-Бой идёт на поле **8 клеток в ширину и 6 в высоту**. Отряды нападающего стоят слева, защищающегося — справа: в бою с монстрами твои отряды слева, монстры справа; если напали на тебя — твои отряды справа.
+Artifacts are shown in the hero panel. Monsters never own artifacts, so only the two heroes can count on them.
 
-**Отряд (стек)** — это группа одинаковых существ, например «10 пикинёров». На поле у каждого отряда есть иконка, плашка с числом существ внизу и полоска HP над ней. Полоска HP показывает, какая часть отряда осталась от его размера в начале боя.
+---
 
-### Очередь хода и раунды
+## 10. Luck and morale
 
-- В начале боя отряды встают в очередь по **инициативе** — это число у каждого типа войск. Чем больше инициатива, тем раньше ходит отряд.
-- Если инициатива одинаковая, первым ходит тот, кто напал (атакующий), потом защищающийся, потом монстры.
-- Полоса очереди хода сверху показывает, кто за кем ходит и какой сейчас **раунд**. Текущий отряд обведён белым, его клетка подсвечена.
+Two dice rolls can turn a battle around — and both work only for **hero-owned** stacks (neutral monsters never get Luck or Morale):
 
-**Один отряд за раунд делает одно действие.** После действия ход переходит следующему отряду в очереди. Когда все отряды сходили — начинается **новый раунд** (номер раунда увеличивается). В новом раунде все отряды снова могут ходить, а «ответный удар» и «оборона» у всех сбрасываются.
+- **Luck** — an attack has a base 15% chance to be lucky and deal **×1.5 damage** (rounded down, but never less than 1 creature killed).
+- **Morale** — a stack has a base 15% chance to be inspired and **act a second time in the same round**. A stack can be inspired at most once per round.
 
-В бою с монстрами монстры ходят сами (сервер отыгрывает их ходы автоматически), ты просто смотришь, что они сделали.
+Both chances are raised by **Leadership** (+10% per rank) and by the **Amulet of Luck and Valour** (+15%). The rolls are deterministic for the server — the game replays them from the same state instead of rolling dice at random — so a reload never changes the outcome.
 
-В PvP-бою: когда очередь доходит до твоего отряда — ходишь ты; когда до отряда соперника — ждёшь.
+The battle log and the floating labels above the battlefield show when Luck or Morale triggers.
 
-### Что можно сделать отрядом
+---
 
-В свой ход отряд выбирает **одно** действие:
+## 11. Battle — the best part
 
-| Действие | Как сделать | Что происходит |
+### When a battle starts
+
+- You clicked a tile with a **monster** — a battle against monsters (the server plays for them).
+- You clicked a tile with the **opponent's hero** — a PvP battle (your opponent commands their own army).
+
+A battle takes place on a field **8 tiles wide and 6 tiles high**. The attacker's stacks stand on the left, the defender's on the right: against monsters your stacks are on the left and the monsters on the right; if you were attacked, your stacks are on the right.
+
+A **stack** is a group of identical creatures, for example "10 pikemen". On the field every stack has an icon, a dark plate with the creature count at the bottom and a health bar above it. The health bar shows how much of the stack is left compared to its size at the start of the battle.
+
+### Turn order and rounds
+
+- At the start of a battle the stacks line up by **initiative** — the number every creature type has. The higher the initiative, the earlier the stack acts.
+- With equal initiative the attacker goes first, then the defender, then monsters.
+- The turn-order bar at the top shows who acts after whom and which **round** you are in. The current stack is outlined in white and its tile is highlighted.
+
+**Each stack performs one action per round.** After an action the turn passes to the next stack in the line. When every stack has acted, a **new round** begins (the round number goes up). In a new round every stack can act again, and retaliation and defense bonuses are reset.
+
+In a battle against monsters the monsters act on their own (the server plays their turns automatically) — you just watch what they did.
+
+In a PvP battle you act when the turn reaches your stack and wait when it reaches your opponent's stack.
+
+### What a stack can do
+
+On its turn a stack chooses **one** action:
+
+| Action | How to do it | What happens |
 | --- | --- | --- |
-| **Переместиться** | Кликнуть по пустой клетке не дальше, чем отряд умеет ходить | Отряд переходит на клетку. После хода он больше не действует до следующего раунда — атаковать в этом же раунде уже не будет. На занятую клетку встать нельзя; занятые промежуточные клетки не мешают — важно только расстояние до клетки назначения. |
-| **Атаковать** | Кликнуть по врагу, до которого хватает дальности | Враг теряет существ (см. «Как считается урон»). Если враг вплотную и выжил — он может ответить (см. «Ответный удар»). |
-| **«Ждать»** (`Wait`) | Нажать кнопку «Ждать» | Отряд пропускает действие. Пригодится, если нужно подождать. |
-| **Оборона (+2)** | Нажать кнопку «Оборона (+2)» | Отряд получает **+2 к защите до конца текущего раунда**. |
-| **Заклинание** | Нажать «Огненный шар (3)» или «Лечение (2)», потом кликнуть по цели | Текущий отряд применяет заклинание (см. «Заклинания и мана»). |
+| **Move** | Click an empty tile no further than the stack can walk | The stack moves there. It is done for this round and will not attack until the next one. You cannot land on an occupied tile; occupied tiles in between do not matter — only the distance to the destination does. |
+| **Attack** | Click an enemy within your range | The enemy loses creatures (see "How damage is counted"). If the enemy was adjacent and survived, it may retaliate (see "Retaliation"). |
+| **Wait** | Press the **Wait** button | The stack skips its action. Handy when you want to delay. |
+| **Defend (+2)** | Press the **Defend (+2)** button | The stack gets **+2 defense until the end of the current round**. |
+| **Cast a spell** | Press **Fireball (3)**, **Heal (2)**, **Lightning (4)** or **Haste (2)**, then click the target | The current stack casts the spell (see "Spells and mana"). |
 
-Подсказки на поле:
+Hints on the field:
 
-- клетки, куда отряд может переместиться, подсвечены;
-- враг в радиусе атаки обведён красной рамкой;
-- в режиме заклинания враги подсвечены оранжевым (для огненного шара), а свои отряды — зелёным (для лечения);
-- клик мимо подходящей цели отменяет выбранное заклинание;
-- клик по своему отряду вне режима заклинания ничего не делает.
+- tiles the stack can move to are highlighted;
+- an enemy within attack range gets a red frame;
+- in spell mode enemies are highlighted in orange (for Fireball and Lightning) and your own stacks in green (for Heal and Haste);
+- clicking away from a valid target cancels the chosen spell;
+- clicking your own stack outside spell mode does nothing.
 
-### Твои солдаты и монстры
+### Your soldiers and the monsters
 
-| Отряд | Цена | Дальность | Ходит за раз | Инициатива | Особенность |
+| Stack | Cost | Range | Moves per action | Initiative | Special |
 | --- | --- | --- | --- | --- | --- |
-| **Пикинёр** | 50 | 1 (вплотную) | 3 клетки | 6 | Крепкий боец ближнего боя |
-| **Стрелок** | 100 | 3 клетки | 3 клетки | 8 | Стреляет издалека. Но если враг стоит вплотную — стрелять далеко нельзя (подробнее ниже) |
-| **Кавалерия** | 150 | 1 (вплотную) | 5 клеток | 9 | Самая быстрая и ходит первой в бою |
-| **Маг** | 200 | 4 клетки | 3 клетки | 7 | Бьёт далеко и вблизи без штрафа |
-| **Гоблин** (монстр) | не нанимается | 1 (вплотную) | 3 клетки | 4 | Простой монстр ближнего боя |
+| **Pikeman** | 50 | 1 (melee) | 3 tiles | 6 | Sturdy melee fighter |
+| **Archer** | 100 | 3 tiles | 3 tiles | 8 | Shoots from afar — but cannot shoot when an enemy stands next to it (see below) |
+| **Cavalry** | 150 | 1 (melee) | 5 tiles | 9 | The fastest and the first to act |
+| **Mage** | 200 | 4 tiles | 3 tiles | 7 | Strikes far and hits hard in melee too |
+| **Goblin** (monster) | not recruitable | 1 (melee) | 3 tiles | 4 | A plain melee monster |
 
-**Дальность** и **перемещение** считаются «по клеточкам»: только вверх, вниз, влево, вправо. При перемещении важна только клетка назначения — занятые промежуточные клетки не мешают.
+**Range** and **movement** are counted along the grid: only up, down, left and right. For movement only the destination tile matters — occupied tiles in between do not block the way.
 
-Для любопытных — точные характеристики (здоровье, урон, атака, защита):
+For the curious, the exact stats (health, damage, attack, defense):
 
-| Отряд | Здоровье | Урон | Атака | Защита |
+| Stack | Health | Damage | Attack | Defense |
 | --- | --- | --- | --- | --- |
-| Пикинёр | 5 | 5 | 5 | 5 |
-| Стрелок | 4 | 5 | 6 | 3 |
-| Кавалерия | 8 | 6 | 6 | 5 |
-| Маг | 4 | 6 | 6 | 3 |
-| Гоблин | 3 | 3 | 4 | 2 |
+| Pikeman | 5 | 5 | 5 | 5 |
+| Archer | 4 | 5 | 6 | 3 |
+| Cavalry | 8 | 6 | 6 | 5 |
+| Mage | 4 | 6 | 6 | 3 |
+| Goblin | 3 | 3 | 4 | 2 |
 
-### Как считается урон
+### How damage is counted
 
-Когда отряд бьёт врага, враг теряет нескольких существ. Погибает **хотя бы 1 существо**, если удар попал.
+When a stack strikes an enemy, the enemy loses several creatures. At least **1 creature** dies if the blow lands.
 
-Простое правило: чем больше существ в твоём отряде, чем выше его атака и урон — тем больше врагов погибнет. А чем выше защита и здоровье врага — тем меньше он потеряет.
+The simple rule: the more creatures in your stack and the higher its attack and damage, the more enemies die. And the higher the enemy's defense and health, the fewer they lose.
 
-Для любопытных, точная формула:
+For the curious, the exact formula:
 
 ```
-потери врага = max(1, floor( число_существ × урон × атака / (защита_врага × здоровье_врага) ))
+losses = max(1, floor( creatures × damage × attack / (enemy_defense × enemy_health) ))
 ```
 
-`floor` означает «отбросить дробную часть», `max(1, …)` — «не меньше 1». Если у героя уровень выше первого, его солдатам прибавляется +1 к атаке и защите за каждый уровень сверх первого.
+`floor` means "drop the fraction" and `max(1, …)` means "never less than 1". A hero above level 1 adds +1 attack and defense to their soldiers for every level after the first, and artifacts add their own bonuses on top.
 
-Когда у отряда остаётся 0 существ, он исчезает с поля боя.
+When a stack is down to 0 creatures, it disappears from the field.
 
-### Ответный удар
+### Retaliation
 
-- Если ты атакуешь **вплотную** (враг стоит на соседней клетке — на 1 клетку вверх, вниз, влево или вправо), и враг **выжил**, он сразу отвечает тебе ударом. Это называется **ответный удар**. Он бесплатный: враг не тратит на него свой ход.
-- Ответить можно только **1 раз за раунд**: если этого врага в этом раунде уже атаковали вплотную и он ответил, второй раз он не отвечает. В новом раунде он снова может ответить один раз.
-- Если ты стреляешь **издалека** (например, стрелком с 3 клеток), ответного удара нет.
-- Если враг погиб от твоего удара, он, конечно, не отвечает.
-- Стрелок, который дерётся вплотную, и бьёт, и отвечает **вполсилы** (см. ниже).
+- If you attack **in melee** (the enemy stands on a neighbouring tile — one tile up, down, left or right) and the enemy **survives**, it strikes back at once. This is **retaliation**. It is free: the enemy does not spend its turn on it.
+- A stack can retaliate only **once per round**: if it has already retaliated this round, it does not do so again. In a new round it gets its one retaliation back.
+- If you shoot from **a distance** (an archer from 3 tiles, for example), there is no retaliation.
+- If the enemy dies from your blow, it obviously does not retaliate.
+- An archer fighting in melee both strikes and retaliates at **half strength** (see below).
 
-### Стрелки и ближний бой
+### Archers and melee
 
-Обычный **стрелок** умеет стрелять на 3 клетки. Но если рядом с ним (на соседней клетке) стоит **любой живой враг**, стрелок считается **заблокированным**:
+A regular **archer** shoots up to 3 tiles. But if **any living enemy** stands next to it (on a neighbouring tile), the archer is **blocked**:
 
-- его дальность становится **1** — он может бить только вплотную;
-- он бьёт **вполсилы**: потери врага делятся пополам (и всё равно не меньше 1);
-- отвечает он тоже вполсилы;
-- в углу его клетки рисуется тёмный кружок с оранжевой обводкой и красной перечёркивающей чертой — это значит «заблокирован».
+- its range becomes **1** — it can only hit in melee;
+- it strikes at **half strength**: the enemy's losses are halved (and still never less than 1);
+- it retaliates at half strength as well;
+- in the corner of its tile a dark circle with an orange rim and a red slash is drawn — that means "blocked".
 
-Поэтому стрелков лучше держать подальше от врагов или прикрывать своими пикинёрами.
+So keep your archers away from enemies, or screen them with pikemen.
 
-**Маг** — особенный: его нельзя заблокировать. Он всегда бьёт на 4 клетки и вплотную бьёт в полную силу.
+The **mage** is special: it can never be blocked. It always strikes at 4 tiles and hits at full strength in melee.
 
-### Оборона (+2)
+### Defend (+2)
 
-Кнопка **«Оборона (+2)»** даёт отряду **+2 к защите до конца текущего раунда**. Это значит, что все удары по нему в этом раунде будут слабее (по нему будет сложнее попасть — погибнет меньше существ).
+The **Defend (+2)** button gives a stack **+2 defense until the end of the current round**. Every blow against it this round is weaker.
 
-Один нюанс: если этот отряд ходит в раунде **последним**, после его обороны раунд сразу заканчивается, и бонус сбрасывается. Поэтому обороняться выгоднее тем отрядам, которые ходят пораньше.
+One nuance: if the stack acts **last** in the round, the round ends right after it defends and the bonus is gone at once. Defending pays off most for stacks that act early.
 
-### Заклинания и мана
+### Spells and mana
 
-У каждого игрока есть **мана** — общая на всю армию (не у каждого отряда своя).
+Every player has **mana** — one pool for the whole army, not one per stack.
 
-- В начале партии — **9 маны**, и больше 9 накопить нельзя.
-- В конце своего хода на карте (**«Завершить ход»**) получаешь **+2 маны** (но не выше 9).
-- В бою мана тратится на заклинания. Остаток маны после боя переносится назад на карту — потраченное не возвращается.
+- At the start of the game — **9 mana**, and you cannot store more than 9.
+- At the end of your turn on the map (**End turn**) you get **+2 mana** (never above 9).
+- In battle mana is spent on spells. What is left after the battle carries back to the map — spent mana does not come back.
 
-Два заклинания:
-
-| Заклинание | Стоимость | Что делает |
+| Spell | Cost | What it does |
 | --- | --- | --- |
-| **Огненный шар** | 3 маны | Уничтожает **3 существа** в любом вражеском отряде. Если у него осталось 0 или меньше — отряд исчезает. Достаёт до любого врага на поле. |
-| **Лечение** | 2 маны | Добавляет **+2 существа** твоему отряду, но не больше, чем было у этого отряда в начале боя. Достаёт до любого своего отряда. |
+| **Fireball** | 3 mana | Destroys **3 creatures** in any enemy stack. Reaches any enemy on the field. |
+| **Heal** | 2 mana | Adds **+2 creatures** to one of your stacks, never above what that stack had at the start of the battle. Reaches any of your stacks. |
+| **Lightning** | 4 mana | Destroys **6 creatures** in any enemy stack. Needs a **Mage Guild**. |
+| **Haste** | 2 mana | Gives an allied stack **+2 speed and +2 initiative** until the end of the battle. Needs a **Mage Guild**; one stack can be hasted only once. |
 
-Как применить заклинание:
+How to cast:
 
-1. Нажми кнопку «Огненный шар (3)» или «Лечение (2)».
-2. Подсветятся подходящие цели (враги — для шара, свои — для лечения).
-3. Кликни по цели. Заклинание сработает, мана спишется, а действие текущего отряда закончится.
-4. Если передумал — кликни мимо цели, и режим заклинания отменится.
+1. Press **Fireball (3)**, **Heal (2)**, **Lightning (4)** or **Haste (2)**.
+2. Valid targets light up (enemies for Fireball and Lightning, your own stacks for Heal and Haste).
+3. Click the target. The spell resolves, mana is spent and the current stack's action ends.
+4. Changed your mind? Click away from a target and spell mode is cancelled.
 
-Если маны не хватает, кнопка заклинания неактивна; если запрос всё же уйдёт на сервер, он ответит `not_enough_mana`. Клик по неподходящей цели (шар по своему отряду или лечение по чужому) не отправляется на сервер: заклинание просто отменяется, а в лог пишется «заклинание «…» отменено». Серверный отказ `no_target` возможен только при запросе с неподходящей целью в обход интерфейса.
+If you do not have enough mana, the spell button is disabled; if a request still reaches the server, it answers `not_enough_mana`. Clicking an invalid target (Fireball on your own stack, Heal on an enemy) never reaches the server: the spell is simply cancelled and the log says "spell "…" cancelled". The server refusal `no_target` is only possible when a request bypasses the interface.
 
-### Конец боя
+### The end of a battle
 
-**Победа над монстрами.** Если все вражеские отряды исчезли:
+**Victory over monsters.** When every enemy stack is gone:
 
-- ты возвращаешься на карту;
-- твои выжившие солдаты остаются в армии (погибшие — нет);
-- монстр исчезает с клетки, а герой встаёт на его место;
-- ход остаётся твоим — можно продолжать ходить в этом же ходу;
-- потраченная мана остаётся потраченной.
+- you return to the map;
+- your surviving soldiers stay in the army (the fallen do not);
+- the monster disappears from its tile and your hero takes its place;
+- the turn is still yours — you can keep playing this turn;
+- the mana you spent stays spent, and your hero keeps the XP for the victory.
 
-**Поражение от монстров.** Если все твои отряды погибли, партия заканчивается: ты проиграл («Игра окончена: поражение», в логе — «Игра окончена: поражение от монстров»). В PvP победа достаётся сопернику, даже если он ни разу с тобой не сражался; в игре против ИИ победа — боту.
+**Defeat by monsters.** If all your stacks die, the game is over: you lose ("Game over: defeat", and the log says "Game over: defeated by monsters"). In PvP your opponent gets the win even if they never fought you; against the AI the bot gets it.
 
-**PvP-бой.** Чья армия погибла — тот проиграл партию. Победитель видит баннер «Победа!» и надпись «Игра окончена: победа!», проигравший — «Поражение» и «Игра окончена: поражение».
+**PvP battle.** Whoever loses their army loses the game. The winner sees the banner "Victory!" and the line "Game over: victory!", the loser sees "Defeat" and "Game over: defeat".
 
-После конца партии появляется экран результата с кнопкой **«Новая игра»** (в игре против ИИ она называется **«Реванш»**). Она начинает новую партию в той же комнате: те же игроки и те же цвета, карта возвращается в исходное состояние (монстры, сундуки и шахты на местах), золото, армия, мана и уровни — начальные. В идущей партии нажать «Новую игру» нельзя.
+After the game ends a result screen appears with a **New game** button (in a game against the AI it is called **Rematch**). It starts a fresh game in the same room: the same players and the same colours, the map back to its starting state (monsters, chests, mines and shrines in place), gold, army, mana and levels reset. You cannot press "New game" while a game is still running.
 
 ---
 
-## 9. Туман войны
+## 12. AI opponents and three difficulty levels
 
-В начале партии почти вся карта закрыта **туманом войны**. Каждая клетка может быть в одном из трёх состояний:
+When you press **Play vs AI**, the lobby lets you pick the difficulty; the choice is stored with the room and kept on a **Rematch**:
 
-| Состояние | Как выглядит | Что на ней видно |
+| Level | How the bot plays |
+| --- | --- |
+| **Easy** | Cautious and slow to react: it attacks only clearly weaker stacks and does not pick its skills deliberately. The default level. |
+| **Normal** | Runs a tighter map game, uses chests and mines properly and prefers certain skills (Offense, Logistics). |
+| **Hard** | Values targets by priority (hero, chest, mine, shrine, monster), keeps its archers and mages out of melee, casts spells when it has mana to spare and retreats when a fight is hopeless. |
+
+On the map the bot plays like a player: it builds, recruits, moves its hero, takes mines and opens chests. In battle it commands its own stacks in the same initiative order as you. The bot always plays **red**, so the red banner is not available to you in a solo game.
+
+---
+
+## 13. Fog of war
+
+At the start of a game almost the whole map is hidden by the **fog of war**. Every tile is in one of three states:
+
+| State | How it looks | What you see on it |
 | --- | --- | --- |
-| **Неизвестная** | Просто тьма | Ничего |
-| **Разведанная** | Затемнённая, но различимая | Поле, лес, шахты, города и сундуки. Но монстры и герой соперника не видны |
-| **Видимая** | Светлая | Всё, что на ней есть |
+| **Unknown** | Plain darkness | Nothing |
+| **Explored** | Darkened but distinguishable | Ground, forest, mines, towns, chests and shrines. Monsters and the opponent's hero are not shown |
+| **Visible** | Bright | Everything that is there |
 
-**Что даёт обзор** (клетки считаются «по клеточкам», получается ромбик вокруг):
+**What gives you sight** (tiles are counted along the grid, which gives a diamond around the source):
 
-- твой герой — **4 клетки**;
-- каждая твоя шахта — **2 клетки**;
-- твой стартовый город — **3 клетки**.
+- your hero — **4 tiles**;
+- each of your mines — **2 tiles**;
+- your starting town — **3 tiles**.
 
-**Что запоминается:**
+**What is remembered:**
 
-- Разведанные клетки запоминаются для этой вкладки и не пропадают после F5 или переподключения.
-- Когда начинается новая партия (`game_start`, в том числе «Новая игра»), память тумана сбрасывается.
-- Когда партия закончена, туман снимается полностью — видно всю карту.
+- Explored tiles are remembered for this tab and survive F5 or a reconnect.
+- A new game (`game_start`, including "New game") resets the fog memory.
+- When the game is over the fog is lifted completely — you see the whole map.
 
-**Можно ли ходить в туман?** Да. На скрытом монстре не появится красная рамка атаки, но нажать на затемнённую клетку можно. Если там окажется монстр — начнётся бой. Сервер всё равно знает, что там стоит.
-
----
-
-## 10. Карта, камера и миникарта
-
-- Вся карта — **24×18 клеток**. На экране видно **окно 16×12 клеток** (512×384 точки).
-- **Камера сама следит за твоим героем.** После каждого хода она возвращается к нему.
-- Хочешь посмотреть в другую сторону — **зажми левую кнопку мыши на карте и перетащи** её. Если ты просто чуть-чуть дёрнул мышкой (меньше 6 точек), это считается кликом, а не перетаскиванием — герой может пойти. Поэтому перетаскивай уверенно.
-- **Клик по миникарте** переносит камеру в то место карты, куда ты нажал. Герой при этом никуда не идёт.
-- Во время перетаскивания карты клик-ход не срабатывает — это удобно, чтобы случайно не отправить героя не туда.
+**Can you walk into the fog?** Yes. A hidden monster gets no red attack frame, but you can click a darkened tile. If a monster is there, a battle starts — the server always knows what stands there.
 
 ---
 
-## 11. Лобби, комнаты, цвета и подключение
+## 14. Map, camera and minimap
 
-### Экран лобби
-
-Перед началом партии ты видишь **лобби**:
-
-- поле **«Код комнаты»**;
-- кнопки **«Создать комнату»** и **«Войти»**;
-- кнопку **«Играть против ИИ»** — одиночная партия с роботом вместо второго игрока (на экране результата — и победы, и поражения — кнопка «Новая игра» называется «Реванш»);
-- палитру **«Цвет знамени»**: Синий, Красный, Зелёный, Золотой;
-- подсказку, что делать дальше.
-
-### Коды комнат
-
-- Код комнаты — от **2 до 24 символов**: латинские буквы, цифры и дефис. Начинаться должен с буквы или цифры. Пример: `cm-4821`.
-- Кнопка **«Создать комнату»** сама придумывает код вида `cm-XXXX` (четыре цифры) и сразу вводит тебя в новую комнату.
-- Если вводишь код вручную, можно писать большими или маленькими буквами — игра сама сделает буквы маленькими. Пробелы по краям не мешают.
-- Если ввести неправильный код (например, с русскими буквами или слишком короткий), игра подскажет: «Код комнаты: 2–24 символа, латиница, цифры и дефис (например cm-4821).» — и никуда не отправит.
-
-### Ссылка-приглашение
-
-Когда ты создал комнату (или вошёл первым в комнату, где ещё никого нет), пока ты ждёшь соперника, в лобби появляются:
-
-- код комнаты;
-- готовая **ссылка-приглашение** вида `http://localhost:3000/?room=cm-4821`;
-- кнопка **«Скопировать ссылку-приглашение»**.
-
-Отправь ссылку другу (или открой её во втором окне). Как только второй игрок войдёт в комнату, партия сразу начнётся и лобби закроется у обоих; если же партия уже началась, новый игрок по ссылке в неё не попадёт (см. ниже).
-
-### Цвет знамени
-
-- Цветов четыре: **Синий, Красный, Зелёный, Золотой**.
-- Первый игрок по умолчанию **синий**, второй — **красный**.
-- Цвет можно выбрать **до входа в комнату** (он запомнится и применится, когда войдёшь) или **в лобби после входа**, пока ждёшь соперника.
-- Цвет соперника в палитре **закрыт** — нельзя выбрать тот же цвет, что у него. Если попробуешь, игра скажет: «Этот цвет уже занят соперником — выберите другой.»
-- Цвет — это просто твой цвет: им нарисованы твой герой, твой флажок на шахтах и твои солдаты в бою. На правила он не влияет.
-- Цвет выбирается в лобби: **до входа в комнату** или **пока ждёшь соперника**. В идущей партии поменять цвет из интерфейса нельзя — палитра есть только в лобби.
-- В игре против ИИ бот всегда играет красным, поэтому красный цвет выбрать не получится: игра ответит, что он уже занят.
-
-### Как входят игроки
-
-1. **Первый игрок** входит в комнату — получает `p1` и ждёт второго. В лобби видно код и ссылку.
-2. **Второй игрок** входит в ту же комнату с другим `sessionId` — получает `p2`. Партия начинается сразу, у обоих закрывается лобби и открывается карта.
-3. Третий игрок в ту же комнату войти не может: в комнате только два места.
-
-### F5 и переподключение
-
-- Если нажать **F5** (или на секунду пропал интернет) в **той же вкладке** — ты вернёшься в **свою** партию на своё место. Лобби при этом не откроется. В логе окна появится «Возврат в комнату <код>: вы — p1» и «Состояние восстановлено: ход — p1» (или «…: игра окончена»).
-- Так работает потому, что каждая вкладка хранит свой секретный `sessionId` в `sessionStorage` — он переживает F5, но у каждой вкладки свой.
-- **Новая вкладка или «Инкогнито»** — это новый `sessionId`, то есть **новый игрок**. Если открыть там ссылку `?room=<код>` от уже идущей партии, войти не получится.
-
-### Если комната уже идёт
-
-Если открыть `http://localhost:3000/?room=test` в новом окне, а партия в комнате `test` уже началась:
-
-- войти не получится — сервер ответит отказом `room_already_started`;
-- в поле кода останется написано `test` (код не потеряется);
-- адрес в браузере сам очистится от `?room=test`;
-- под палитрой появится сообщение: **«Комната “test” уже идёт. Создайте новую комнату или введите другой код.»**
-
-Если в комнате уже заняты оба места, партия уже идёт, поэтому третий игрок увидит то же сообщение про идущую комнату. Отдельный текст «Комната “…” заполнена. Создайте новую комнату или введите другой код.» предусмотрен для причины `room_full`, но в обычной игре он почти не встречается: комната с двумя игроками стартует сразу.
-
-**Что делать?** Нажать **«Создать комнату»** — получишь новый код и новую партию. Или ввести код другой комнаты, где партия ещё не начиналась.
-
-### Для новой партии
-
-- **Обычный способ:** «Создать комнату» → новый код → отправить новую ссылку-приглашение.
-- **Если старую партию не жалко:** взрослый может остановить сервер и удалить папку `data/` (файлы `rooms.json` и `stats.json`) — тогда все комнаты и статистика забудутся, и можно снова играть на старом коде. Но если партия нужна — так делать нельзя.
-- «Новая игра» (в игре против ИИ — «Реванш») на экране победы/поражения перезапускает партию в той же комнате и с теми же игроками (только после окончания партии).
-
-### Почему старый код `test` не подходит для новой партии
-
-Код комнаты — это **название комнаты**, а не «кнопка новой игры». Если в комнате `test` партия уже началась, она так и остаётся идущей (пока сервер её помнит). Твоя старая вкладка помнит свой `sessionId` и может вернуться в ту же партию после F5. А новая вкладка/инкогнито — новый игрок без старого `sessionId`, поэтому получает «Комната уже идёт». Для новой игры нужен новый код.
+- The whole map is **24×18 tiles**. The screen shows a **16×12 tile window** (512×384 points).
+- **The camera follows your hero.** After every move it returns to them.
+- Want to look elsewhere? **Hold the left mouse button on the map and drag.** If you only twitch the mouse (less than 6 points), it counts as a click rather than a drag — your hero may walk. So drag with confidence.
+- **Clicking the minimap** moves the camera to that spot on the map. Your hero stays where they are.
+- While you are dragging the map, click-to-move is disabled, so you never send your hero somewhere by accident.
 
 ---
 
-## 12. Отказы и почему кнопки серые
+## 15. Lobby, rooms, colours and joining
 
-Все правила проверяет **сервер** — главная программа игры. Даже если кнопка нажалась, сервер может ответить «нельзя». Тогда в панели «События» появится красная строка с понятным объяснением, сверху на 2,5 секунды всплывёт такая же подсказка, а в мире игры ничего не изменится. Технический код причины (например, `not_enough_moves`) можно увидеть в консоли браузера.
+### The lobby screen
 
-Что означают частые причины (в таблице — технические коды из консоли; в интерфейсе вместо них показываются человеческие фразы):
+Before a game starts you see the **lobby**:
 
-| Причина | Что случилось | Что делать |
+- the **Room code** field;
+- the **Create room** and **Join** buttons;
+- the **Play vs AI** card with the difficulty switch (a solo game with the bot in the second seat);
+- the **Random map** checkbox;
+- the **Banner colour** palette: Blue, Red, Green, Gold;
+- **Live games** — running games you can open as a spectator;
+- the server stats: games played, wins and losses against the AI, active rooms, average game length and the colour leader;
+- a hint about what to do next.
+
+### Room codes
+
+- A room code is **2 to 24 characters**: Latin letters, digits and the hyphen. It must start with a letter or a digit. Example: `cm-4821`.
+- The **Create room** button invents a code like `cm-XXXX` (four digits) on its own and puts you into the new room at once.
+- If you type a code by hand, upper and lower case both work — the game lowercases it for you. Spaces around it are ignored.
+- If you type an invalid code (with Cyrillic letters, say, or too short), the game tells you "Room code: 2–24 characters, letters, digits and hyphen (e.g. cm-4821)" and sends nothing.
+
+### The invite link
+
+When you have created a room (or joined an empty room first) and are waiting for an opponent, the lobby shows:
+
+- the room code;
+- a ready-made **invite link** like `http://localhost:3000/?room=cm-4821`;
+- the **Copy invite link** button.
+
+Send the link to a friend (or open it in a second window). As soon as the second player joins, the game starts and the lobby closes for both of you; if the game has already started, a newcomer with that link cannot get in (see below).
+
+### Banner colour
+
+- There are four colours: **Blue, Red, Green, Gold**.
+- The first player is **blue** by default, the second is **red**.
+- You can pick a colour **before entering a room** (it is remembered and applied when you join) or **in the lobby after joining**, while you wait for an opponent.
+- The opponent's colour is **locked** in the palette — you cannot take it. Try and the game says "That color is already taken by your opponent — pick another one."
+- The colour is just yours: your hero, your flags on mines and your soldiers in battle are drawn in it. It does not affect the rules.
+- In a game against the AI the bot always plays red, so red cannot be picked: the game answers that it is taken.
+
+### How players join
+
+1. The **first player** enters a room — gets `p1` and waits for the second. The lobby shows the code and the invite link.
+2. The **second player** joins the same room with another `sessionId` — gets `p2`. The game starts at once, the lobby closes for both and the map opens.
+3. A third player cannot enter the same room: there are only two seats.
+
+### F5 and reconnecting
+
+- If you press **F5** (or lose the connection for a second) in the **same tab**, you return to **your** game in your seat. The lobby does not open. The log shows "Returned to room <code>: you are p1" and "State restored: turn — p1" (or "…: game over").
+- That works because every tab keeps its own secret `sessionId` in `sessionStorage` — it survives F5, but every tab has its own.
+- **A new tab or a private window** is a new `sessionId`, that is, a **new player**. Opening a `?room=<code>` link of a game in progress there will not let you in.
+
+### Watching a game (spectator mode)
+
+- The **Live games** list in the lobby shows every running game with its room code, its colours and the current turn number; games against the AI are marked "vs AI" and show their difficulty.
+- Press **Watch** (or open the link `?room=<code>&spectate=1`) to join as a spectator. You see the whole map without fog of war and the active player's hero, army, mana, gold and mines.
+- A spectator cannot act: every action is refused with `spectator_readonly`. The **Back to lobby** button leaves the game — the players are not affected.
+
+### If the room is already running
+
+If you open `http://localhost:3000/?room=test` in a new window while the game in room `test` has already started:
+
+- you cannot join — the server refuses with `room_already_started`;
+- the code `test` stays in the code field (it is not lost);
+- the browser address clears itself of `?room=test`;
+- under the palette a message appears: "Room "test" is already in progress. Create a new room or enter another code."
+
+If both seats are taken, the game is running already, so a third player sees the same "already in progress" message. A separate text for `room_full` ("Room "…" is full. Create a new room or enter another code.") exists for that reason code, but in a normal game it practically never happens: a room with two players starts immediately.
+
+**What to do?** Press **Create room** to get a new code and a new game, or type the code of another room where no game has started yet.
+
+### Starting a new game
+
+- **The usual way:** **Create room** → a new code → send a new invite link.
+- **If you do not mind losing the old game:** a grown-up can stop the server and delete the `data/` folder — then all rooms are forgotten and the old code can be used again. Do not do this if you still need the game.
+- **New game** (in a game against the AI — **Rematch**) on the victory/defeat screen restarts the game in the same room with the same players (only after the game is over).
+
+### Why the old code `test` cannot start a new game
+
+A room code is the **name of a room**, not a "new game" button. If a game in room `test` has started, it stays running (as long as the server remembers it). Your old tab remembers its `sessionId` and can return to that game after F5. A new tab or a private window is a new player without the old `sessionId`, so it gets "the room is already in progress". A new game needs a new code.
+
+---
+
+## 16. Refusals and why buttons are grey
+
+Every rule is checked by the **server** — the main program of the game. Even if a button was clicked, the server may answer "no". Then the **Events** panel shows a red line with a clear explanation, the same message pops up at the top for 2.5 seconds, and nothing in the game world changes. The technical reason code (for example `not_enough_moves`) is visible in the browser console.
+
+What the frequent reasons mean (the table lists the technical codes from the console; the interface shows human phrases instead):
+
+| Reason | What happened | What to do |
 | --- | --- | --- |
-| `animation_in_progress` | Ещё идёт анимация (или сервер ждёт её подтверждения) | Подожди секунду, пока кнопки снова станут активными |
-| `not_your_turn` | Сейчас ход соперника | Жди своего хода |
-| `not_enough_gold` | Не хватает золота | Захвати больше шахт или подожди конца хода |
-| `barracks_required` | Нет казармы | Сначала построй казарму за 200 |
-| `already_built` | Казарма уже построена | Вторая не нужна |
-| `too_far` | Слишком далеко | На карте — не дальше 5 клеток за клик; в бою — не дальше, чем отряд умеет ходить (обычно 3, кавалерия — 5) |
-| `impassable` | Туда нельзя | Это лес |
-| `out_of_bounds` | Клетка за пределами карты | Нажми на клетку внутри карты |
-| `not_enough_moves` | Не хватает очков шагов | Посмотри строку «Шаги: X/8» или закончи ход |
-| `out_of_range` | Враг слишком далеко для атаки | Подойди ближе или бей другим отрядом |
-| `occupied` | Клетка занята | Выбери свободную клетку |
-| `not_enough_mana` | Не хватает маны на заклинание | Нужно 3 маны на шар или 2 на лечение |
-| `no_target` | Неподходящая цель (возможна только в запросе в обход интерфейса) | Огненный шар — только по врагу, лечение — только по своему; в обычном интерфейсе такой клик просто отменяет заклинание |
-| `wrong_phase` | Действие сейчас недоступно | Например, стройка во время боя или «Новая игра» до конца партии |
-| `reward_pending` | У тебя не выбран приз сундука | Сначала нажми «Золото (+300)» или «Опыт (+1 уровень)» |
-| `color_taken` | Цвет уже занят соперником | Выбери другой цвет |
-| `not_your_unit` / `wrong_unit` | Это действие не того отряда | Ходи тем отрядом, который сейчас горит/обведён |
-| `no_pending_reward` | Сундук не открыт, а ты пытаешься выбрать награду | Награду выбирают только после того, как герой встал на сундук |
-| `roomId is required` | Код комнаты пустой | Введи код комнаты (2–24 символа) |
-| `room_already_started` | Комната уже играет, а ты для неё новый игрок | Нажми «Создать комнату» или введи код другой комнаты |
-| `room_full` | Комната заполнена (редко: оба места заняты, но партия ещё не начата) | Создай новую комнату |
-| `already_in_room` | Ты уже в этой комнате | Ничего не делай — ты уже в игре |
-| `no_room` | Комната не найдена (например, сервер её уже забыл при выборе цвета или перезапуске) | Создай комнату заново |
+| `animation_in_progress` | An animation is still running (or the server waits for it to be confirmed) | Wait a second until the buttons come back |
+| `not_your_turn` | It is your opponent's turn | Wait for your turn |
+| `not_enough_gold` | Not enough gold | Take more mines or wait for the end of the turn |
+| `barracks_required` | No barracks | Build a barracks for 200 gold first |
+| `already_built` | The barracks is already built | A second one is not needed |
+| `mage_guild_required` | The spell needs the Mage Guild | Build the Mage Guild for 250 gold |
+| `too_far` | Too far away | On the map — at most 5 tiles per click; in battle — no further than the stack can walk (usually 3, cavalry 5) |
+| `impassable` | You cannot go there | It is forest |
+| `out_of_bounds` | The tile is outside the map | Click a tile inside the map |
+| `not_enough_moves` | Not enough movement points | Check the "Moves: X/8" line or end the turn |
+| `out_of_range` | The enemy is too far to attack | Come closer or strike with another stack |
+| `occupied` | The tile is taken | Pick an empty tile |
+| `not_enough_mana` | Not enough mana for the spell | 3 for Fireball, 2 for Heal or Haste, 4 for Lightning |
+| `already_hasted` | That stack is already hasted | One stack can be hasted only once per battle |
+| `no_target` | Invalid target (only possible with a request that bypasses the interface) | Fireball and Lightning hit enemies only; Heal and Haste hit your own stacks only |
+| `wrong_phase` | The action is not available now | For example building during a battle, or "New game" before the game is over |
+| `reward_pending` | Your chest reward is not chosen yet | Press "Gold (+300)" or "Experience (+1 level)" first |
+| `color_taken` | The colour is taken by your opponent | Pick another colour |
+| `not_your_unit` / `wrong_unit` | The action belongs to another stack | Act with the stack that is outlined now |
+| `no_pending_reward` | No chest is open, but you are choosing a reward | A reward is chosen only after the hero steps on a chest |
+| `roomId is required` | The room code is empty | Enter a room code (2–24 characters) |
+| `room_already_started` | The room is playing and you are a new player for it | Press "Create room" or enter another room's code |
+| `room_full` | The room is full (rare: both seats are taken but the game has not started) | Create a new room |
+| `already_in_room` | You are already in this room | Nothing to do — you are in the game |
+| `no_room` | The room was not found (the server has forgotten it) | Create the room again |
+| `spectator_readonly` | You are watching as a spectator | Spectators cannot act |
 
-**Почему кнопки серые (неактивные)?** Игра сама показывает, что сейчас нельзя: не твой ход, идёт бой, идёт анимация, не хватает золота или маны, нет казармы. Это не поломка — как только условие появится, кнопка снова станет активной.
+**Why are buttons grey (inactive)?** The game shows you what is not possible right now: not your turn, a battle is running, an animation is playing, not enough gold or mana, no barracks. That is not a bug — as soon as the condition is met, the button becomes active again.
 
-Если сомневаешься, что произошло, — посмотри **панель «События»**.
-
----
-
-## 13. Частые вопросы
-
-**Второй игрок не может войти, видит лобби и сообщение «Комната “…” уже идёт».**
-Скорее всего, он открыл старый код или старую ссылку от уже начавшейся партии. Нажмите «Создать комнату», скопируйте новую ссылку-приглашение и откройте её во втором окне (лучше — другое окно или инкогнито).
-
-**Почему не получается зайти по `http://localhost:3000/?room=test`?**
-Потому что `test` — это имя комнаты. Если партия в комнате `test` уже идёт, новый игрок туда не попадёт: адрес с `?room=test` — это не «новая игра», а «войти в комнату test». Для новой партии нужен новый код (кнопка «Создать комнату»).
-
-**Я нажал F5 и вернулся. Это та же игра?**
-Да, если это та же вкладка. Ты вернёшься на своё место в той же партии. А вот новая вкладка или инкогнито — это уже новый игрок.
-
-**Почему у меня не получается выбрать цвет, который я хочу?**
-Этот цвет уже занят соперником — его кнопка в палитре закрыта. Выбери другой.
-
-**Почему кнопки серые и ничего не нажимается?**
-Проверь: сейчас твой ход? Не идёт ли анимация? Хватает ли золота/маны? Не в бою ли ты? Не ждёт ли сундук выбора награды? Если всё в порядке, а кнопка серая — посмотри панель «События».
-
-**Что будет, если моя армия погибнет от монстров?**
-Партия закончится твоим поражением: ты увидишь «Игра окончена: поражение», а в PvP победителем станет соперник (даже если он не сражался). Можно нажать «Новая игра» (в игре против ИИ — «Реванш») и попробовать снова.
-
-**Можно ли победить, не сражаясь с соперником?**
-Да. Если армия соперника погибнет в бою с монстрами, партия заканчивается твоей победой — даже если ты с ним ни разу не сражался. Ну и, конечно, можно разбить его армию в PvP-бою; перед этим полезно накопить золото на шахтах, открыть сундуки, поднять уровень героя и нанять сильную армию.
-
-**Монстры сами на меня нападут?**
-Нет. Монстры стоят на месте и ждут. Нападаешь на них только ты — когда нажимаешь на клетку с монстром. В бою они, конечно, сопротивляются.
-
-**Что значит «заблокирован» у стрелка?**
-Рядом со стрелком стоит враг. Тогда стрелок не может стрелять издалека: бьёт только вплотную и вполсилы. В углу его клетки нарисован тёмный кружок с оранжевой обводкой и красной перечёркивающей чертой.
-
-**Что делают сундуки?**
-Дают на выбор 300 золота или +1 уровень героя. Каждый уровень добавляет +1 к атаке и защите твоих солдат в будущих боях.
-
-**Где посмотреть, что случилось на карте?**
-В панели «События» (в боковой колонке). Там же пишутся все отказы.
+If you are unsure what happened, look at the **Events** panel.
 
 ---
 
-## 14. Словарик
+## 17. Frequently asked questions
 
-- **Ход** — время, когда действует один игрок. На карте ход длится, пока ты не нажмёшь «Завершить ход». В бою «ход» — действие одного отряда до перехода очереди.
-- **Раунд** — в бою: все отряды сходили по одному разу.
-- **Отряд (стек)** — группа одинаковых существ, например 10 пикинёров.
-- **Инициатива** — число, по которому видно, кто ходит раньше в бою. Больше — раньше.
-- **«По клеточкам» (манхэттенское расстояние)** — считать только шаги вверх, вниз, влево и вправо. Например, из клетки (1,1) в (3,2) — 2 шага вправо и 1 вниз, всего 3 клетки.
-- **Мана** — «топливо» для заклинаний. Максимум 9, +2 в конце хода на карте.
-- **Туман войны** — пелена, скрывающая далёкие клетки. Близкие к герою, шахтам и городу клетки открываются.
-- **Лобби** — стартовый экран, где создают комнату, вводят код и выбирают цвет.
-- **Комната** — отдельная партия со своим кодом. В ней два игрока (в игре против ИИ второе место занимает бот).
-- **Сервер** — программа, которая хранит партию и проверяет все правила.
-- **Сессия (`sessionId`)** — «табличка с именем» твоей вкладки. По ней сервер узнаёт тебя после F5.
-- **Шаги** — очки перемещения героя. Их 8 на ход; каждый пройденный «по клеточкам» шаг тратит 1 очко.
-- **Уровень героя** — число, которое растёт от сундуков. Каждый уровень выше первого даёт +1 к атаке и защите твоих солдат в бою.
-- **Оборона** — +2 к защите отряда до конца раунда.
-- **Ответный удар** — бесплатный удар, которым выживший отряд отвечает тому, кто напал на него вплотную. Не больше 1 раза за раунд.
-- **Бот (ИИ)** — робот-соперник в одиночной партии (кнопка «Играть против ИИ»). Ходит сам, по очереди, после твоего «Завершить ход».
+**My friend cannot join: they see the lobby and "Room "…" is already in progress".**
+Most likely they opened an old code or an old link of a game that has already started. Press **Create room**, copy the new invite link and open it in the second window (better in another window or a private one).
 
----
+**Why does `http://localhost:3000/?room=test` not work?**
+Because `test` is the name of a room. If a game in room `test` is running, a new player cannot get in: an address with `?room=test` means "join room test", not "start a new game". A new game needs a new code (the **Create room** button).
 
-## 15. Шпаргалка
+**I pressed F5 and came back. Is it the same game?**
+Yes, if it is the same tab. You return to your seat in your game. A new tab or a private window is a new player, though.
 
-- **Старт:** 500 золота, 10 пикинёров, 8 шагов, 9 маны, 1 уровень.
-- **Карта:** 24×18 клеток; видно окно 16×12.
-- **Ход героя:** до 5 клеток за клик, всего 8 очков шагов на ход; лес нельзя; промежуточные клетки не важны.
-- **Шахта:** +100 золота за каждую свою шахту в конце хода; можно отбить, просто встав на неё.
-- **Казарма:** 200 золота, одна на игрока.
-- **Найм:** пикинёр 50, стрелок 100, кавалерия 150, маг 200.
-- **Сундук:** +300 золота **или** +1 уровень (+1 к атаке и защите твоих солдат в следующих боях).
-- **«Завершить ход»:** +100 за каждую шахту, +2 маны (максимум 9), шаги снова 8.
-- **Бой:** один отряд — одно действие за раунд; порядок по инициативе: кавалерия 9 → стрелок 8 → маг 7 → пикинёр 6 → гоблин 4.
-- **Ответный удар:** 1 раз за раунд, только в ближнем бою, если враг выжил.
-- **Стрелок рядом с врагом:** бьёт только вплотную и вполсилы. Маг — всегда в полную силу.
-- **Оборона (+2):** +2 к защите до конца раунда.
-- **Огненный шар:** 3 маны = −3 существа врагу (любому на поле).
-- **Лечение:** 2 маны = +2 существа своему отряду (не больше, чем было в начале боя).
-- **Победа:** разбей армию соперника или дождись, пока его армия погибнет от монстров. **Поражение:** твоя армия погибла (в PvP победа достаётся сопернику).
-- **F5** в той же вкладке — возврат в свою партию. Новая вкладка/инкогнито — новый игрок; в идущую комнату не пустят.
-- **Новая партия:** «Создать комнату» → новый код → новая ссылка-приглашение.
-- **После конца партии:** кнопка «Новая игра» (в игре против ИИ — «Реванш») перезапускает партию в той же комнате с теми же цветами; карта возвращается в исходное состояние.
+**Why can't I pick the colour I want?**
+Your opponent has taken it — the swatch is locked. Pick another one. Against the AI the bot always plays red.
+
+**Why are the buttons grey and nothing responds?**
+Check: is it your turn? Is an animation playing? Do you have enough gold and mana? Are you in a battle? Is a chest waiting for a reward choice? If everything looks fine and the button is still grey, look at the **Events** panel.
+
+**What happens if my army dies to monsters?**
+The game ends in your defeat: you see "Game over: defeat", and in PvP your opponent is declared the winner (even if they never fought you). You can press **New game** (in a game against the AI — **Rematch**) and try again.
+
+**Can I win without ever fighting my opponent?**
+Yes. If your opponent's army dies to monsters, the game ends with your victory — even if you never met. And of course you can destroy their army in a PvP battle; it helps to collect gold from mines, open chests, level up your hero and recruit a strong army first.
+
+**Will monsters attack me on their own?**
+No. Monsters stand still and wait. Only you attack them, by clicking a monster tile. In battle they fight back, of course.
+
+**What does "blocked" mean for an archer?**
+An enemy stands next to the archer. The archer can no longer shoot from a distance: it hits only in melee and at half strength. A dark circle with an orange rim and a red slash in the corner of its tile marks it.
+
+**What do chests do?**
+They let you choose between 300 gold and +1 hero level. Every level adds +1 attack and defense to your soldiers in future battles, and lets you pick a skill.
+
+**What do shrines do?**
+They give your hero a permanent artifact — one of four.
+
+**Where can I see what happened on the map?**
+In the **Events** panel (in the side column). Every refusal is written there too.
 
 ---
 
-## Для взрослых: как запустить игру
+## 18. Glossary
 
-```powershell
-cd C:\Users\1\Documents\TBS\homework
+- **Turn** — the time one player is acting. On the map a turn lasts until you press **End turn**. In battle a "turn" is one stack's action before the order moves on.
+- **Round** — in battle: every stack has acted once.
+- **Stack** — a group of identical creatures, for example 10 pikemen.
+- **Initiative** — the number that decides who acts earlier in battle. Higher goes first.
+- **Along the grid (Manhattan distance)** — counting only steps up, down, left and right. From (1,1) to (3,2) that is 2 steps right and 1 down, 3 tiles in total.
+- **Mana** — the fuel for spells. Maximum 9, +2 at the end of your turn on the map.
+- **Fog of war** — the veil hiding distant tiles. Tiles near your hero, mines and town are revealed.
+- **Lobby** — the starting screen where you create a room, enter a code and pick a colour.
+- **Room** — one game with its own code. It holds two players (in a game against the AI the bot takes the second seat).
+- **Server** — the program that keeps the game and checks every rule.
+- **Session (`sessionId`)** — the "name tag" of your tab. The server recognises you by it after F5.
+- **Moves** — the hero's movement points. There are 8 per turn; every tile travelled along the grid costs 1.
+- **Hero level** — the number that grows from chests and battles. Every level above the first gives +1 attack and defense to your soldiers in battle, and lets you pick a skill.
+- **Skill** — a permanent hero upgrade with three ranks (Basic, Advanced, Expert).
+- **Artifact** — a permanent item your hero gets at a shrine.
+- **Luck** — a 15% chance for an attack to deal ×1.5 damage.
+- **Morale** — a 15% chance for a stack to act a second time in the same round.
+- **Defend** — +2 defense for a stack until the end of the round.
+- **Retaliation** — the free strike a surviving stack makes against the first melee attack on it. Once per round.
+- **Spectator** — a watcher: sees everything, can do nothing.
+- **Bot (AI)** — the robot opponent in a solo game (the **Play vs AI** button). It moves by itself after your **End turn**.
+
+
+---
+
+## 19. Cheat sheet
+
+- **Start:** 500 gold, 10 pikemen, 8 movement points, 9 mana, hero level 1.
+- **Map:** 24×18 tiles; you see a 16×12 window. Tick "Random map" for a fresh symmetric layout.
+- **Hero move:** up to 5 tiles per click, 8 movement points per turn; forest is impassable; tiles in between do not matter.
+- **Mine:** +100 gold for each mine at the end of your turn; captured by simply stepping on it.
+- **Barracks:** 200 gold, one per player. **Mage Guild:** 250 gold, unlocks Lightning and Haste.
+- **Recruits:** pikeman 50, archer 100, cavalry 150, mage 200.
+- **Chest:** +300 gold **or** experience (a level, and a skill choice). A level gives +1 attack and defense to your soldiers.
+- **Shrine:** a permanent artifact — attack +2, defense +2, moves +2 or Luck/Morale chance +15%.
+- **Skills:** Logistics (moves), Wisdom (mana), Leadership (Luck/Morale chance), Offense (attack, then initiative) — three ranks each.
+- **End turn:** +100 per mine, +2 mana (maximum 9), moves back to 8.
+- **Battle:** one stack — one action per round; initiative order: cavalry 9 → archer 8 → mage 7 → pikeman 6 → goblin 4.
+- **Retaliation:** once per round, melee only, if the enemy survived.
+- **Archer next to an enemy:** melee only and half strength. The mage is never blocked.
+- **Defend (+2):** +2 defense until the end of the round.
+- **Fireball:** 3 mana = −3 creatures to any enemy stack. **Lightning:** 4 mana = −6 creatures. **Heal:** 2 mana = +2 creatures to your stack (never above its starting size). **Haste:** 2 mana = +2 speed and +2 initiative for the battle.
+- **Luck:** 15% chance of ×1.5 damage. **Morale:** 15% chance to act twice in a round.
+- **Victory:** destroy your opponent's army or let the monsters do it. **Defeat:** your army is destroyed.
+- **F5** in the same tab returns you to your game. A new tab or a private window is a new player and cannot enter a running room.
+- **New game:** "Create room" → a new code → a new invite link.
+- **After the game:** **New game** (in a game against the AI — **Rematch**) restarts the game in the same room with the same colours; the map returns to its starting state.
+
+---
+
+## 20. For grown-ups: how to run the game
+
+You need [Node.js 20+](https://nodejs.org/). Four commands in a terminal:
+
+```bash
+git clone https://github.com/kizrrum/crown-and-magic.git
+cd crown-and-magic
 npm install
-node server/server.js
+npm start
 ```
 
-После запуска открой `http://localhost:3000/`: для игры против ИИ хватит одного окна, для игры вдвоём — двух окон браузера (например, обычное окно и «Инкогнито»). Остановить сервер — `Ctrl+C` в окне терминала. Файлы `data/rooms.json` и `data/stats.json` хранят комнаты и статистику между перезапусками; если нужно начать всё с чистого листа, останови сервер и удали папку `data/`.
+Then open `http://localhost:3000/`: one window is enough to play against the AI, two browser windows (a normal one and a private one, for example) to play together. Stop the server with `Ctrl+C` in the terminal. The file `data/rooms.json` keeps rooms between restarts, while the stats of finished games live outside the repository, in `~/.crown-and-magic/stats.json`. To start from a clean slate, stop the server and delete the `data/` folder.
 
-Эти правила описывают текущую версию игры (большая карта 24×18, сундуки и уровни, кавалерия и маги, игра против ИИ, лобби с цветами, переключатель языка RU/EN и «Новая игра»/«Реванш»). Технические подробности — в `README.md`.
+These rules describe the current version of the game (big 24×18 map, procedural maps, chests and hero levels, cavalry and mages, hero skills, shrines and artifacts, Luck and Morale, three AI difficulties, spectator mode, a lobby with colours, the RU/EN language switch and "New game"/"Rematch"). Technical details are in [`README.md`](README.md).
+
