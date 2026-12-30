@@ -40,7 +40,7 @@
           <h2>Crown &amp; Magic — лобби</h2>
           <p id="lobby-subtitle" class="lobby-subtitle">Соберите армию и завоюйте корону</p>
         </div>
-        <div id="lobby-profile" class="lobby-profile" data-color="blue" aria-label="Профиль игрока">
+        <div id="lobby-profile" class="lobby-profile" data-color="blue" aria-label="Профиль игрока" title="Общий ранг сервера: +1 уровень за каждые 3 победы над ИИ">
           <span class="lobby-profile-emblem" aria-hidden="true">♛</span>
           <span class="lobby-profile-text">
             <span id="lobby-profile-nick" class="lobby-profile-nick">Гость</span>
@@ -135,17 +135,17 @@
             </span>
           </div>
           <div class="lobby-stat-card">
-            <span class="lobby-stat-ico" aria-hidden="true">⚑</span>
+            <span class="lobby-stat-ico" aria-hidden="true">✖</span>
             <span class="lobby-stat-body">
-              <b id="lobby-stat-rooms" class="lobby-stat-value">0</b>
-              <span id="lobby-stat-rooms-label" class="lobby-stat-label" data-i18n="lobby.statRooms">Активных комнат</span>
+              <b id="lobby-stat-ai-losses" class="lobby-stat-value">0</b>
+              <span id="lobby-stat-ai-losses-label" class="lobby-stat-label" data-i18n="lobby.statAiLosses">Поражений от ИИ</span>
             </span>
           </div>
           <div class="lobby-stat-card">
             <span class="lobby-stat-ico" aria-hidden="true">⏳</span>
             <span class="lobby-stat-body">
               <b id="lobby-stat-avg" class="lobby-stat-value">—</b>
-              <span id="lobby-stat-avg-label" class="lobby-stat-label" data-i18n="lobby.statAvgLength">Средняя длина партии</span>
+              <span id="lobby-stat-avg-label" class="lobby-stat-label" data-i18n="lobby.statAvgLength">Средняя длина</span>
             </span>
           </div>
         </div>
@@ -159,8 +159,12 @@
         </div>
       </div>
         <!-- Ступень N2: список идущих партий — кнопка «Смотреть» входит наблюдателем -->
+        <!-- Ступень T3: количество идущих партий (liveRooms) — счётчиком в заголовке блока -->
         <div id="lobby-rooms-wrap" class="lobby-rooms" hidden>
-          <span class="lobby-label" data-i18n="lobby.liveRooms">Идущие партии</span>
+          <div class="lobby-rooms-head">
+            <span class="lobby-label" data-i18n="lobby.liveRooms">Идущие партии</span>
+            <b id="lobby-rooms-count" class="lobby-rooms-count">0</b>
+          </div>
           <div id="lobby-rooms" class="lobby-rooms-list" aria-live="polite"></div>
         </div>
         </aside>

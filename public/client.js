@@ -292,10 +292,11 @@ const lobbyProfileEl = document.getElementById('lobby-profile');
 const LOBBY_STAT_IDS = {
   played: 'lobby-stat-played',
   aiWins: 'lobby-stat-ai-wins',
-  rooms: 'lobby-stat-rooms',
+  aiLosses: 'lobby-stat-ai-losses',
   avg: 'lobby-stat-avg',
   leader: 'lobby-leader-value',
   level: 'lobby-profile-level',
+  roomsCount: 'lobby-rooms-count',
 };
 // Ступень N2: список идущих партий в лобби и плашка режима наблюдателя
 const lobbyRoomsWrapEl = document.getElementById('lobby-rooms-wrap');
@@ -445,13 +446,20 @@ function applyStaticLanguage() {
   setTextById('lobby-map-mode-random', 'lobby.mapModeRandom');
   setTextById('lobby-map-mode-fixed', 'lobby.mapModeFixed');
   const lobbyProfile = document.getElementById('lobby-profile');
-  if (lobbyProfile) lobbyProfile.setAttribute('aria-label', t('lobby.profileAria'));
+  if (lobbyProfile) {
+    lobbyProfile.setAttribute('aria-label', t('lobby.profileAria'));
+    // Ступень T3 (доработка): пояснение к декоративному уровню профиля.
+    lobbyProfile.setAttribute('title', t('lobby.profileLevelTitle'));
+  }
   setTextById('lobby-profile-nick', 'lobby.profileGuest');
   setTextById('lobby-stat-played-label', 'lobby.statPlayed');
   setTextById('lobby-stat-ai-label', 'lobby.statAiWins');
-  setTextById('lobby-stat-rooms-label', 'lobby.statRooms');
+  setTextById('lobby-stat-ai-losses-label', 'lobby.statAiLosses');
   setTextById('lobby-stat-avg-label', 'lobby.statAvgLength');
   setTextById('lobby-leader-label', 'lobby.statLeader');
+  // Ступень T3 (доработка): заголовок блока идущих партий тоже переводится (RU/EN).
+  const liveRoomsLabel = document.querySelector('#lobby-rooms-wrap .lobby-label');
+  if (liveRoomsLabel) liveRoomsLabel.textContent = t('lobby.liveRooms');
 
   // Карта, награда, бой
   const mapTitle = document.querySelector('#map-panel h2');
@@ -3615,6 +3623,16 @@ function statsLeaderColor(snapshot) {
   return best;
 }
 
+// Ступень T3 (доработка): сумма побед по всем цветам знамён — знаменатель доли лидера
+// («Синий · 4 из 7»). Партии с победой монстра в winsByColor не попадают.
+function statsColorWins(snapshot) {
+  const s = snapshot && typeof snapshot === 'object' ? snapshot : {};
+  const wins = s.winsByColor && typeof s.winsByColor === 'object' ? s.winsByColor : {};
+  let total = 0;
+  for (const color of STATS_COLOR_ORDER) total += statsCount(wins[color]);
+  return total;
+}
+
 // Средняя длина партии: берём avgTurns сервера, а для старых payload'ов без поля
 // пересчитываем по totalTurns / totalFinished (при totalFinished = 0 — 0).
 function statsAvgTurns(snapshot) {
@@ -3654,16 +3672,32 @@ function setLobbyTextById(id, text) {
 }
 
 // Ступень T3: компактные карточки статистики, бейдж лидера по цветам и уровень профиля.
+// Цифры сходятся: Сыграно = PvP + Побед над ИИ + Поражений от ИИ (aiHumanWins + aiBotWins).
 function renderLobbyStatCards() {
   const s = lobbyStats && typeof lobbyStats === 'object' ? lobbyStats : {};
   const finished = statsCount(s.totalFinished);
   const avg = statsAvgTurns(s);
+  const wins = s.winsByColor && typeof s.winsByColor === 'object' ? s.winsByColor : {};
   setLobbyTextById(LOBBY_STAT_IDS.played, String(statsCount(s.totalFinished)));
   setLobbyTextById(LOBBY_STAT_IDS.aiWins, String(statsCount(s.aiHumanWins)));
-  setLobbyTextById(LOBBY_STAT_IDS.rooms, String(statsCount(s.activeRooms)));
-  setLobbyTextById(LOBBY_STAT_IDS.avg, finished > 0 ? avg.toFixed(1) : t('lobby.noData'));
+  setLobbyTextById(LOBBY_STAT_IDS.aiLosses, String(statsCount(s.aiBotWins)));
+  // Ступень T3 (доработка): средняя длина — с единицей измерения («13.8 ходов»).
+  setLobbyTextById(
+    LOBBY_STAT_IDS.avg,
+    finished > 0 ? t('lobby.turnsValue', { value: avg.toFixed(1) }) : t('lobby.noData')
+  );
+  // Ступень T3 (доработка): лидер по цветам с долей побед («Синий · 4 из 7»).
   const leader = statsLeaderColor(s);
-  setLobbyTextById(LOBBY_STAT_IDS.leader, leader ? colorLabel(leader) : t('lobby.noData'));
+  setLobbyTextById(
+    LOBBY_STAT_IDS.leader,
+    leader
+      ? t('lobby.leaderShare', {
+          color: colorLabel(leader),
+          wins: statsCount(wins[leader]),
+          total: statsColorWins(s),
+        })
+      : t('lobby.noData')
+  );
   setLobbyTextById(LOBBY_STAT_IDS.level, t('lobby.profileLevel', { level: lobbyProfileLevel(s) }));
 }
 
@@ -3774,11 +3808,15 @@ function renderLobbyRooms() {
   if (!lobbyRoomsEl) return;
   const list = Array.isArray(lobbyStats.liveRooms) ? lobbyStats.liveRooms : [];
   lobbyRoomsEl.textContent = '';
+  let liveCount = 0;
   for (const entry of list) {
     if (!entry || typeof entry !== 'object' || typeof entry.roomId !== 'string') continue;
     lobbyRoomsEl.appendChild(lobbyRoomRow(entry));
+    liveCount += 1;
   }
-  if (lobbyRoomsWrapEl) lobbyRoomsWrapEl.hidden = lobbyRoomsEl.childElementCount === 0;
+  // Ступень T3 (доработка): счётчик идущих партий (liveRooms.length) в заголовке блока.
+  setLobbyTextById(LOBBY_STAT_IDS.roomsCount, String(liveCount));
+  if (lobbyRoomsWrapEl) lobbyRoomsWrapEl.hidden = liveCount === 0;
 }
 
 // Один запрос GET /api/stats (без новых событий протокола): тот же payload, что в stats_update.
