@@ -210,6 +210,8 @@ const battleCanvas = document.getElementById('battle-canvas');
 const lobbyBgCanvas = document.getElementById('lobby-bg-canvas');
 // Ступень O2: компактный переключатель плотности частиц фона (Мало / Средне / Много).
 const lobbyParticlesSwitchEl = document.getElementById('lobby-particles-switch');
+// Ступень T2: переключатель сложности ИИ в лобби (Новичок / Опытный / Ветеран).
+const lobbyAiDifficultyEl = document.getElementById('lobby-ai-difficulty');
 const gameOverEl = document.getElementById('game-over');
 const soundToggleBtn = document.getElementById('sound-toggle');
 const battleBannerEl = document.getElementById('battle-banner');
@@ -417,6 +419,14 @@ function applyStaticLanguage() {
   setTextById('lobby-particles-low', 'lobby.particlesLow');
   setTextById('lobby-particles-medium', 'lobby.particlesMedium');
   setTextById('lobby-particles-high', 'lobby.particlesHigh');
+  // Ступень T2: переключатель сложности ИИ (Новичок / Опытный / Ветеран)
+  const difficultySwitch = document.getElementById('lobby-ai-difficulty');
+  if (difficultySwitch) difficultySwitch.setAttribute('aria-label', t('lobby.difficultyAria'));
+  const difficultyLabel = document.querySelector('#lobby-ai-difficulty .lobby-ai-difficulty-label');
+  if (difficultyLabel) difficultyLabel.textContent = t('lobby.difficultyLabel');
+  setTextById('lobby-ai-easy', 'lobby.difficultyEasy');
+  setTextById('lobby-ai-normal', 'lobby.difficultyNormal');
+  setTextById('lobby-ai-hard', 'lobby.difficultyHard');
 
   // Карта, награда, бой
   const mapTitle = document.querySelector('#map-panel h2');
@@ -1822,6 +1832,90 @@ if (lobbyParticlesSwitchEl) {
 }
 updateLobbyParticleButtons();
 
+// ---------------------------------------------------------------------------
+// Ступень T2: сложность ИИ в лобби (easy / normal / hard)
+// Выбор хранится в localStorage под ключом cm:ai-difficulty; по умолчанию — «Опытный».
+// ---------------------------------------------------------------------------
+
+const AI_DIFFICULTY_STORAGE_KEY = 'cm:ai-difficulty';
+const AI_DIFFICULTY_VALUES = ['easy', 'normal', 'hard'];
+const AI_DIFFICULTY_DEFAULT = 'normal';
+const AI_DIFFICULTY_KEYS = {
+  easy: 'lobby.difficultyEasy',
+  normal: 'lobby.difficultyNormal',
+  hard: 'lobby.difficultyHard',
+};
+
+function normalizeAiDifficulty(value) {
+  return AI_DIFFICULTY_VALUES.includes(value) ? value : AI_DIFFICULTY_DEFAULT;
+}
+
+function readAiDifficultyPref() {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return normalizeAiDifficulty(window.localStorage.getItem(AI_DIFFICULTY_STORAGE_KEY));
+    }
+  } catch (err) {
+    /* localStorage может быть запрещён (приватный режим/политики) */
+  }
+  return AI_DIFFICULTY_DEFAULT;
+}
+
+function saveAiDifficultyPref(difficulty) {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(AI_DIFFICULTY_STORAGE_KEY, difficulty);
+    }
+  } catch (err) {
+    /* ignore */
+  }
+}
+
+let aiDifficulty = readAiDifficultyPref();
+
+// Название сложности из словаря: Новичок / Опытный / Ветеран (Easy / Normal / Hard).
+function aiDifficultyName(difficulty) {
+  return t(AI_DIFFICULTY_KEYS[normalizeAiDifficulty(difficulty)]);
+}
+
+// Подпись бота в статусе: «p2 (ИИ · Ветеран)» / «p2 (AI · Hard)».
+function aiPlayerLabel() {
+  return t('player.aiDifficulty', { difficulty: aiDifficultyName(aiDifficulty) });
+}
+
+// Активная кнопка переключателя подсвечивается (aria-pressed).
+function updateLobbyDifficultyButtons() {
+  if (!lobbyAiDifficultyEl) return;
+  for (const btn of lobbyAiDifficultyEl.querySelectorAll('[data-difficulty]')) {
+    const value = btn.dataset ? btn.dataset.difficulty : btn.getAttribute('data-difficulty');
+    btn.setAttribute('aria-pressed', value === aiDifficulty ? 'true' : 'false');
+  }
+}
+
+function applyAiDifficulty(value) {
+  const next = normalizeAiDifficulty(value);
+  aiDifficulty = next;
+  saveAiDifficultyPref(next);
+  updateLobbyDifficultyButtons();
+  return next;
+}
+
+// Ступень T2: клик по кнопке сложности (Новичок / Опытный / Ветеран) в лобби.
+if (lobbyAiDifficultyEl) {
+  lobbyAiDifficultyEl.addEventListener('click', (event) => {
+    const btn =
+      event.target && typeof event.target.closest === 'function'
+        ? event.target.closest('[data-difficulty]')
+        : null;
+    if (!btn) return;
+    const value = btn.dataset ? btn.dataset.difficulty : btn.getAttribute('data-difficulty');
+    if (!value) return;
+    playSfx('click');
+    applyAiDifficulty(value);
+  });
+}
+updateLobbyDifficultyButtons();
+
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
   document.addEventListener('pointerleave', () => {
     lobbyPointer = null;
@@ -2359,6 +2453,8 @@ function renderStatus() {
   // для EN поверх неё подставляется перевод из словаря i18n.
   if (vsAiMode && activeId === 'p2') turnEl.textContent = 'p2 (ИИ)';
   if (vsAiMode && activeId === 'p2' && getLanguage() !== 'ru') turnEl.textContent = t('player.ai');
+  // Ступень T2: сложность бота в статусе — «p2 (ИИ · Ветеран)» / «p2 (AI · Hard)».
+  if (vsAiMode && activeId === 'p2') turnEl.textContent = aiPlayerLabel();
   goldEl.textContent = me ? String(me.gold) : '—';
   heroEl.textContent = me ? `(${me.hero.pos.x},${me.hero.pos.y})` : '—';
   minesEl.textContent = String(ownedMines);
@@ -3547,7 +3643,14 @@ function lobbyRoomRow(entry) {
   row.appendChild(codeEl);
 
   const meta = [];
-  if (info.vsAi === true) meta.push(t('lobby.liveVsAi'));
+  // Ступень T2: в AI-партии рядом с режимом показываем сложность бота.
+  if (info.vsAi === true) {
+    meta.push(
+      info.difficulty
+        ? t('lobby.liveVsAiDifficulty', { difficulty: aiDifficultyName(info.difficulty) })
+        : t('lobby.liveVsAi')
+    );
+  }
   const p1 = colors.p1 ? colorLabel(colors.p1) : t('lobby.colorNotChosen');
   const p2 = colors.p2 ? colorLabel(colors.p2) : t('lobby.colorNotChosen');
   meta.push(`${p1} — ${p2}`);
@@ -3713,6 +3816,8 @@ function renderLobby() {
   refreshLobbyHint();
   // Ступень O2: активная кнопка плотности частиц (aria-pressed) в переключателе лобби.
   updateLobbyParticleButtons();
+  // Ступень T2: активная кнопка сложности ИИ (Новичок / Опытный / Ветеран).
+  updateLobbyDifficultyButtons();
   // Ступень N2: список идущих партий обновляется опросом /api/stats, пока лобби открыто.
   syncLobbyPoll();
 }
@@ -3782,6 +3887,8 @@ function emitJoin() {
   const payload = vsAiMode
     ? { roomId, sessionId: activeSessionId, vsAi: true }
     : { roomId, sessionId: activeSessionId };
+  // Ступень T2: выбранная в лобби сложность ИИ уходит только в AI-режиме.
+  if (vsAiMode) payload.difficulty = aiDifficulty;
   // M1: новый клиент явно запрашивает профиль m1 (Удача/Боевой дух); старые клиенты — base.
   payload.rulesVersion = 1;
   // Ступень P1: отмеченный чекбокс лобби просит случайную симметричную карту 24×18.
@@ -4078,6 +4185,8 @@ socket.on('room_joined', (payload) => {
   myPlayerId = payload.playerId;
   // Ступень I3: режим «Против ИИ» приходит только в AI-комнате (в PvP поля нет).
   vsAiMode = payload.vsAi === true;
+  // Ступень T2: сложность бота AI-комнаты (в PvP поля нет — выбор лобби сохраняется).
+  if (payload.difficulty) aiDifficulty = normalizeAiDifficulty(payload.difficulty);
   // Ступень G4: waiting — ждём соперника, значит лобби ещё открыто.
   lobbyWaiting = Boolean(payload.waiting);
   // Ступень J1: человеческие строки журнала вместо сырого payload.
@@ -4144,6 +4253,8 @@ socket.on('game_start', (payload) => {
   lobbyWaiting = false;
   // Ступень I3: game_start после «Реванша» приходит без vsAi — флаг режима сохраняем.
   if (payload.vsAi === true) vsAiMode = true;
+  // Ступень T2: сложность бота приходит в game_start AI-комнаты (после «Реванша» — прежняя).
+  if (payload.difficulty) aiDifficulty = normalizeAiDifficulty(payload.difficulty);
   updateRestartLabel();
   roomColors = { p1: null, p2: null };
   if (state && Array.isArray(state.players)) {
@@ -4538,7 +4649,7 @@ window.tbsDebug = {
   },
   // Ступень G4: состояние лобби (комната, ожидание, цвета) для живого смоука.
   get lobby() {
-    return { roomId, open: lobbyOpen, waiting: lobbyWaiting, colors: roomColors, pendingColor, vsAi: vsAiMode };
+    return { roomId, open: lobbyOpen, waiting: lobbyWaiting, colors: roomColors, pendingColor, vsAi: vsAiMode, difficulty: aiDifficulty };
   },
   // Ступень K1: статистика партий в плашке лобби (для живого смоука).
   get stats() {

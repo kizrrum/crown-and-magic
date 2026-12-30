@@ -3,6 +3,7 @@
 
 const crypto = require('crypto');
 const engine = require('./engine');
+const ai = require('./ai');
 
 const rooms = new Map();
 
@@ -31,9 +32,10 @@ function drawMapSeed() {
  * @param {string} roomId
  * @param {string} socketId
  * @param {string} [sessionId] - идентификатор сессии клиента (sessionStorage); опционален
- * @param {{ vsAi?: boolean, rulesVersion?: number, randomMap?: boolean }} [options] - vsAi: комната против бота;
+ * @param {{ vsAi?: boolean, rulesVersion?: number, randomMap?: boolean, difficulty?: 'easy' | 'normal' | 'hard' }} [options] - vsAi: комната против бота;
  *   rulesVersion: 1 — M1-правила боёв (Удача/Боевой дух), иначе base;
- *   randomMap: true — случайная симметричная карта 24×18 (seed создаёт crypto.randomInt)
+ *   randomMap: true — случайная симметричная карта 24×18 (seed создаёт crypto.randomInt);
+ *   difficulty (ступень T2) — сложность бота AI-комнаты (по умолчанию 'easy')
  * @returns {{ room: object, playerId: string, waiting: boolean, reconnected: boolean } | { error: string }}
  */
 function joinRoom(roomId, socketId, sessionId, options = {}) {
@@ -99,6 +101,9 @@ function joinRoom(roomId, socketId, sessionId, options = {}) {
       color: defaultColorFor('p2'),
     });
     room.vsAi = true;
+    // Ступень T2: сложность бота хранится в комнате; без явного выбора — 'easy'
+    // (прежнее поведение для старых тестов и клиентов).
+    room.difficulty = ai.normalizeDifficulty(options && options.difficulty);
     room.started = true;
     room.state = createStateForRoom(room);
     return { room, playerId, waiting: false, reconnected: false };
@@ -185,7 +190,7 @@ function listRooms() {
  * завершённую партию смотреть нечего, а ожидающая второго игрока — ещё не партия.
  * Цвета знамён берутся из state (истина партии), фолбэк — цвета комнаты.
  *
- * @returns {Array<{ roomId: string, vsAi: boolean, colors: { p1: string | null, p2: string | null }, turnNumber: number, phase: string }>}
+ * @returns {Array<{ roomId: string, vsAi: boolean, colors: { p1: string | null, p2: string | null }, turnNumber: number, phase: string, difficulty?: 'easy' | 'normal' | 'hard' }>}
  */
 function listLiveRooms() {
   const out = [];
@@ -200,13 +205,16 @@ function listLiveRooms() {
         if (statePlayer && isPlayerColor(statePlayer.color)) colors[id] = statePlayer.color;
       }
     }
-    out.push({
+    const entry = {
       roomId: room.roomId,
       vsAi: room.vsAi === true,
       colors,
       turnNumber: Number.isInteger(room.state.turnNumber) ? room.state.turnNumber : 1,
       phase: typeof room.state.phase === 'string' ? room.state.phase : 'adventure',
-    });
+    };
+    // Ступень T2: сложность бота — только у AI-комнат (PvP-элементы списка прежние).
+    if (room.vsAi === true) entry.difficulty = ai.normalizeDifficulty(room.difficulty);
+    out.push(entry);
   }
   return out;
 }
@@ -287,6 +295,8 @@ function exportRooms() {
       }),
     };
     if (room.vsAi === true) entry.vsAi = true;
+    // Ступень T2: сложность бота пишется только для AI-комнат (PvP-снапшот прежний).
+    if (room.vsAi === true) entry.difficulty = ai.normalizeDifficulty(room.difficulty);
     if (room.rulesVersion === 1) entry.rulesVersion = 1;
     // Ступень P1: флаг случайной карты и её seed пишутся только для таких комнат.
     if (room.randomMap === true) {
@@ -389,6 +399,9 @@ function importRooms(list) {
     };
     // Ступень I3: признак AI-комнаты восстанавливается (по флагу или по участнику-боту).
     if (item.vsAi === true || players.some((p) => p.isAi === true)) restoredRoom.vsAi = true;
+    // Ступень T2: сложность бота восстанавливается только у AI-комнаты
+    // (старые снапшоты без поля получают 'easy' — прежнее поведение).
+    if (restoredRoom.vsAi === true) restoredRoom.difficulty = ai.normalizeDifficulty(item.difficulty);
     if (item.rulesVersion === 1) restoredRoom.rulesVersion = 1;
     // Ступень P1: комната со случайной картой восстанавливает флаг и seed.
     if (item.randomMap === true) {
@@ -465,8 +478,8 @@ function chooseColor(roomId, playerId, color) {
 }
 
 // Ступень G4: «Новая игра» — сброс партии без перезапуска сервера.
-// Разрешено только на экране победы/поражения (phase === 'gameOver'); цвета и состав
-// комнаты сохраняются, socket.id переподключаются к новому state.
+// Разрешено только на экране победы/поражения (phase === 'gameOver'); цвета, состав
+// комнаты и сложность бота сохраняются, socket.id переподключаются к новому state.
 function restartRoom(roomId) {
   const room = rooms.get(roomId);
   if (!room) return { error: 'no_room' };
@@ -476,8 +489,15 @@ function restartRoom(roomId) {
   room.animationLock = null;
   // Ступень P1: в комнате со случайной картой «Реванш» строит новую карту (новый seed).
   if (room.randomMap === true) room.mapSeed = drawMapSeed();
+  // Ступень T2: «Реванш» сохраняет выбранную сложность бота (с нормализацией).
+  if (room.vsAi === true) room.difficulty = ai.normalizeDifficulty(room.difficulty);
   room.state = createStateForRoom(room);
   return { state: room.state };
+}
+
+// Ступень T2: сложность бота комнаты — всё незнакомое и отсутствие поля → 'easy'.
+function roomDifficulty(room) {
+  return ai.normalizeDifficulty(room && room.difficulty);
 }
 
 module.exports = {
@@ -497,4 +517,6 @@ module.exports = {
   roomColors,
   chooseColor,
   restartRoom,
+  // Ступень T2: сложность бота AI-комнаты
+  roomDifficulty,
 };

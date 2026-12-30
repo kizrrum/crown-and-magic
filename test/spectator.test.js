@@ -95,6 +95,8 @@ describe('N2: rooms.listLiveRooms() — список идущих партий',
       colors: { p1: 'blue', p2: 'red' },
       turnNumber: 1,
       phase: 'adventure',
+      // Ступень T2: у AI-комнаты в списке идущих партий есть сложность бота (по умолчанию easy).
+      difficulty: 'easy',
     });
   });
 

@@ -816,6 +816,8 @@ describe('socket: комната «Против ИИ» и автоход бот�
       waiting: false,
       reconnected: false,
       vsAi: true,
+      // Ступень T2: AI-комната без явной сложности отвечает прежним 'easy'.
+      difficulty: 'easy',
     });
     assert.equal(start.vsAi, true);
     assert.equal(start.state.phase, 'adventure');
@@ -942,6 +944,8 @@ describe('socket: комната «Против ИИ» и автоход бот�
       waiting: false,
       reconnected: true,
       vsAi: true,
+      // Ступень T2: сложность бота приходит и при переподключении.
+      difficulty: 'easy',
     });
     const sync = await back.next('state_sync');
     assert.equal(sync.state.currentPlayerId, 'p2');

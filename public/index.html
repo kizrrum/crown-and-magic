@@ -60,6 +60,13 @@
           <input id="lobby-random-map" type="checkbox" checked />
           <span data-i18n="lobby.randomMap">Случайная карта</span>
         </label>
+        <!-- Ступень T2: компактный трёхпозиционный выбор сложности ИИ (выбор в localStorage cm:ai-difficulty) -->
+        <div id="lobby-ai-difficulty" class="lobby-ai-difficulty" role="group" aria-label="Сложность ИИ" data-i18n-aria-label="lobby.difficultyAria">
+          <span class="lobby-ai-difficulty-label" data-i18n="lobby.difficultyLabel">Сложность ИИ</span>
+          <button id="lobby-ai-easy" class="lobby-difficulty-btn" type="button" data-difficulty="easy" aria-pressed="false" data-i18n="lobby.difficultyEasy">Новичок</button>
+          <button id="lobby-ai-normal" class="lobby-difficulty-btn" type="button" data-difficulty="normal" aria-pressed="true" data-i18n="lobby.difficultyNormal">Опытный</button>
+          <button id="lobby-ai-hard" class="lobby-difficulty-btn" type="button" data-difficulty="hard" aria-pressed="false" data-i18n="lobby.difficultyHard">Ветеран</button>
+        </div>
         <!-- Ступень I3: одиночная партия против бота p2 (комната создаётся и стартует сразу) -->
         <button id="lobby-vs-ai" type="button" class="lobby-vs-ai">Играть против ИИ</button>
         <button id="lobby-create" type="button">Создать комнату</button>

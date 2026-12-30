@@ -2777,3 +2777,56 @@ body.lobby-open #lobby,
   font-weight: 600;
 }
 
+/* ==========================================================================
+   Ступень T2: переключатель сложности ИИ в стартовом лобби
+   (Новичок / Опытный / Ветеран → easy / normal / hard, выбор в cm:ai-difficulty)
+   ========================================================================== */
+
+#lobby-ai-difficulty,
+.lobby-ai-difficulty {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 4px 0 8px;
+  padding: 5px 8px;
+  background: rgba(8, 12, 9, 0.55);
+  border: 1px solid rgba(214, 164, 58, 0.28);
+  border-radius: 999px;
+}
+
+.lobby-ai-difficulty-label {
+  margin-right: auto;
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  color: #c8b98e;
+}
+
+.lobby-difficulty-btn {
+  padding: 4px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #e8e2cf;
+  background: rgba(24, 32, 26, 0.85);
+  border: 1px solid rgba(214, 164, 58, 0.3);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.lobby-difficulty-btn:hover {
+  background: rgba(38, 48, 38, 0.95);
+  border-color: rgba(214, 164, 58, 0.55);
+}
+
+.lobby-difficulty-btn[aria-pressed="true"] {
+  color: #1a1408;
+  background: linear-gradient(180deg, #ffe39a 0%, #d6a43a 100%);
+  border-color: #ffe39a;
+}
+
+.lobby-difficulty-btn:focus-visible {
+  outline: 2px solid #ffe39a;
+  outline-offset: 2px;
+}
+

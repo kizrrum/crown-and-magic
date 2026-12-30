@@ -222,6 +222,11 @@ function battleOptionsFor(room) {
   return { battleRules: room && room.rulesVersion === 1 ? 'm1' : 'base' };
 }
 
+// Ступень T2: опции шага бота — профиль боя комнаты и выбранная сложность ИИ.
+function botOptionsFor(room) {
+  return { ...battleOptionsFor(room), difficulty: room && room.difficulty };
+}
+
 // M1: флаги Удачи/Боевого духа — только серверный вывод. Клиентские значения отбрасываются
 // ещё до применения действия, в том числе в base-комнатах (там проки не существуют).
 function cleanBattleAction(action) {
@@ -244,10 +249,11 @@ function runBot(roomId) {
   if (!human || !human.connected) return; // человек офлайн — бот ждёт возврата
 
   for (let step = 0; step < MAX_AI_CHAIN; step++) {
-    // base-комнаты идут прежним путём (без опций); m1 передаёт профиль явно.
+    // base-комнаты без сложности идут прежним путём (без опций); m1-комнаты и комнаты
+    // со сложностью ИИ передают профиль боя и difficulty явно.
     const res =
-      room.rulesVersion === 1
-        ? aiTurn.advanceBotTurn(room.state, undefined, battleOptionsFor(room))
+      room.rulesVersion === 1 || room.difficulty !== undefined
+        ? aiTurn.advanceBotTurn(room.state, undefined, botOptionsFor(room))
         : aiTurn.advanceBotTurn(room.state);
     if (!res.ok) {
       console.log(`[ai] stop room=${roomId} reason=${res.reason}`);
@@ -282,11 +288,12 @@ io.on('connection', (socket) => {
   // Ступень K1: лобби сразу получает актуальную статистику (включая activeRooms).
   socket.emit('stats_update', statsPayload());
 
-  // Клиент → Сервер: join_room { roomId, sessionId?, vsAi?, rulesVersion?, randomMap? }
+  // Клиент → Сервер: join_room { roomId, sessionId?, vsAi?, rulesVersion?, randomMap?, difficulty? }
   // sessionId (ступень A) — идентификатор сессии клиента (sessionStorage).
   // Если он уже привязан к игроку комнаты — это переподключение (reconnected: true).
   // vsAi (ступень I3) — true: новая комната сразу стартует с ботом p2 (режим «Против ИИ»).
   // randomMap (ступень P1) — true: случайная симметричная карта 24×18 (seed создаёт rooms.js).
+  // difficulty (ступень T2) — сложность бота AI-комнаты: easy | normal | hard.
   socket.on('join_room', (payload) => {
     const roomId =
       payload && typeof payload.roomId === 'string' ? payload.roomId.trim() : '';
@@ -295,6 +302,8 @@ io.on('connection', (socket) => {
     const vsAi = Boolean(payload && payload.vsAi === true);
     const rulesVersion = payload && payload.rulesVersion === 1 ? 1 : 0;
     const randomMap = Boolean(payload && payload.randomMap === true);
+    // Ступень T2: сложность ИИ из лобби (PvP-клиенты поле не шлют — значение undefined).
+    const difficulty = payload ? payload.difficulty : undefined;
 
     if (!roomId) {
       console.log(`[lobby] rejected join room= socket=${socket.id} reason=roomId is required`);
@@ -346,11 +355,19 @@ io.on('connection', (socket) => {
     // прежние вызовы joinRoom остались нетронутыми).
     const randomMapOptions = { vsAi, randomMap: true };
     if (rulesVersion === 1) randomMapOptions.rulesVersion = 1;
-    const result = randomMap
-      ? rooms.joinRoom(roomId, socket.id, sessionId, randomMapOptions)
-      : rulesVersion === 1
-        ? rooms.joinRoom(roomId, socket.id, sessionId, { vsAi, rulesVersion: 1 })
-        : rooms.joinRoom(roomId, socket.id, sessionId, { vsAi });
+    // Ступень T2: отдельная ветка с выбранной в лобби сложностью ИИ (только AI-комнаты;
+    // прежние вызовы ниже сохранены дословно для старых клиентов и тестов).
+    const difficultyOptions = { vsAi, difficulty };
+    if (rulesVersion === 1) difficultyOptions.rulesVersion = 1;
+    if (randomMap) difficultyOptions.randomMap = true;
+    const result =
+      difficulty !== undefined
+        ? rooms.joinRoom(roomId, socket.id, sessionId, difficultyOptions)
+        : randomMap
+          ? rooms.joinRoom(roomId, socket.id, sessionId, randomMapOptions)
+          : rulesVersion === 1
+            ? rooms.joinRoom(roomId, socket.id, sessionId, { vsAi, rulesVersion: 1 })
+            : rooms.joinRoom(roomId, socket.id, sessionId, { vsAi });
     if (result.error) {
       console.log(`[lobby] rejected join room=${roomId} socket=${socket.id} reason=${result.error}`);
       socket.emit('action_rejected', { reason: result.error });
@@ -365,17 +382,22 @@ io.on('connection', (socket) => {
     if (!reconnected && room.randomMap === true) {
       console.log(`[lobby] random map room=${roomId} seed=${room.mapSeed}`);
     }
+    // Ступень T2: лог выбранной сложности бота (только AI-комнаты).
+    if (!reconnected && room.vsAi === true) {
+      console.log(`[lobby] ai difficulty room=${roomId} difficulty=${rooms.roomDifficulty(room)}`);
+    }
     // Ступень B: новый слот или новая партия меняют снапшот (reconnect — нет)
     if (!reconnected) persistence.markDirty();
 
-    // Сервер → Клиент: room_joined { playerId, roomId, waiting, reconnected, vsAi? }
-    // vsAi: true добавляется только в комнате «Против ИИ» (PvP-payload не меняется).
+    // Сервер → Клиент: room_joined { playerId, roomId, waiting, reconnected, vsAi?, difficulty? }
+    // vsAi и difficulty добавляются только в комнате «Против ИИ» (PvP-payload не меняется).
     socket.emit('room_joined', {
       playerId,
       roomId,
       waiting,
       reconnected: Boolean(reconnected),
       ...(room.vsAi === true ? { vsAi: true } : {}),
+      ...(room.vsAi === true ? { difficulty: rooms.roomDifficulty(room) } : {}),
     });
 
     // Ступень G4: цвета знамён комнаты (лобби подсвечивает свой и блокирует цвет соперника)
@@ -397,10 +419,11 @@ io.on('connection', (socket) => {
 
     // Второй игрок (или бот в режиме «Против ИИ») запускает игру: обоим уходит game_start
     if (!waiting) {
-      io.to(roomId).emit(
-        'game_start',
-        room.vsAi === true ? { state: room.state, vsAi: true } : { state: room.state }
-      );
+      // Ступень T2: сложность бота уходит в game_start только AI-комнате (PvP-payload прежний).
+      const startPayload =
+        room.vsAi === true ? { state: room.state, vsAi: true } : { state: room.state };
+      if (room.vsAi === true) startPayload.difficulty = rooms.roomDifficulty(room);
+      io.to(roomId).emit('game_start', startPayload);
       // Ступень I3: в AI-комнате первый ход за p1, runBot — безопасный no-op
       // (но если state когда-то начнётся с хода бота, он сразу отыграет).
       runBot(roomId);

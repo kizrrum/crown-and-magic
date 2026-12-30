@@ -25,6 +25,7 @@ const RU = {
   'common.yes': 'да',
   'common.no': 'нет',
   'player.ai': 'p2 (ИИ)',
+  'player.aiDifficulty': 'p2 (ИИ · {difficulty})',
 
   // --- Шапка и комната ---
   'header.rules': 'Правила',
@@ -81,6 +82,12 @@ const RU = {
   'lobby.particlesHigh': 'Много',
   // Ступень P1: чекбокс случайной симметричной карты 24×18
   'lobby.randomMap': 'Случайная карта',
+  'lobby.liveVsAiDifficulty': 'против ИИ · {difficulty}',
+  'lobby.difficultyLabel': 'Сложность ИИ',
+  'lobby.difficultyAria': 'Сложность ИИ',
+  'lobby.difficultyEasy': 'Новичок',
+  'lobby.difficultyNormal': 'Опытный',
+  'lobby.difficultyHard': 'Ветеран',
   'spectator.badge': 'Режим наблюдателя',
   'spectator.leave': 'Выйти в лобби',
   'spectator.connecting': 'Подключение к комнате {room} как наблюдатель…',
@@ -383,6 +390,7 @@ const EN = {
   'common.yes': 'yes',
   'common.no': 'no',
   'player.ai': 'p2 (AI)',
+  'player.aiDifficulty': 'p2 (AI · {difficulty})',
 
   // --- Header and room ---
   'header.rules': 'Rules',
@@ -438,6 +446,12 @@ const EN = {
   'lobby.particlesHigh': 'High',
   // P1: random symmetric 24×18 map checkbox
   'lobby.randomMap': 'Random map',
+  'lobby.liveVsAiDifficulty': 'vs AI · {difficulty}',
+  'lobby.difficultyLabel': 'AI difficulty',
+  'lobby.difficultyAria': 'AI difficulty',
+  'lobby.difficultyEasy': 'Easy',
+  'lobby.difficultyNormal': 'Normal',
+  'lobby.difficultyHard': 'Hard',
   'spectator.badge': 'Spectator mode',
   'spectator.leave': 'Back to lobby',
   'spectator.connecting': 'Connecting to room {room} as a spectator…',
