@@ -34,31 +34,16 @@
     <div id="battle-banner" class="battle-banner" style="display:none"></div>
 
     <section id="lobby" class="panel lobby-panel" aria-label="Лобби">
-      <h2>Crown &amp; Magic — лобби</h2>
+      <div class="lobby-hero">
+        <h2>Crown &amp; Magic — лобби</h2>
+        <p class="lobby-subtitle">Соберите армию и завоюйте корону</p>
+      </div>
       <!-- Ступень O2: компактный переключатель плотности частиц фона (Мало / Средне / Много; выбор в localStorage cm:particles) -->
       <div id="lobby-particles-switch" class="lobby-particles-switch" role="group" aria-label="Плотность частиц фона">
         <span class="lobby-particles-label" data-i18n="lobby.particlesLabel">Частицы</span>
         <button id="lobby-particles-low" class="lobby-particles-btn" type="button" data-quality="low" aria-pressed="false" data-i18n="lobby.particlesLow">Мало</button>
         <button id="lobby-particles-medium" class="lobby-particles-btn" type="button" data-quality="medium" aria-pressed="true" data-i18n="lobby.particlesMedium">Средне</button>
         <button id="lobby-particles-high" class="lobby-particles-btn" type="button" data-quality="high" aria-pressed="false" data-i18n="lobby.particlesHigh">Много</button>
-      </div>
-      <!-- Ступень P1: случайная симметричная карта 24×18 (флаг randomMap в join_room) -->
-      <label class="lobby-random-map" for="lobby-random-map">
-        <input id="lobby-random-map" type="checkbox" checked />
-        <span data-i18n="lobby.randomMap">Случайная карта</span>
-      </label>
-      <div id="lobby-form" class="lobby-row">
-        <label class="lobby-label" for="lobby-room-code">Код комнаты</label>
-        <input id="lobby-room-code" class="lobby-input" type="text" maxlength="24" placeholder="например cm-4821" autocomplete="off" spellcheck="false" />
-        <button id="lobby-create" type="button">Создать комнату</button>
-        <button id="lobby-join" type="button">Войти</button>
-        <!-- Ступень I3: одиночная партия против бота p2 (комната создаётся и стартует сразу) -->
-        <button id="lobby-vs-ai" type="button" class="lobby-vs-ai">Играть против ИИ</button>
-      </div>
-      <div id="lobby-waiting" class="lobby-row" style="display:none">
-        <span class="lobby-invite-label">Код комнаты: <strong id="lobby-room-code-label">—</strong></span>
-        <input id="lobby-invite-link" class="lobby-input lobby-input--link" type="text" readonly value="" aria-label="Ссылка-приглашение" />
-        <button id="lobby-copy-invite" type="button">Скопировать ссылку-приглашение</button>
       </div>
       <div class="lobby-colors">
         <span class="lobby-label">Цвет знамени</span>
@@ -69,11 +54,34 @@
           <button class="color-swatch" type="button" data-color="gold" aria-pressed="false">Золотой</button>
         </div>
       </div>
+      <div id="lobby-form" class="lobby-row">
+        <!-- Ступень P1: случайная симметричная карта 24×18 (флаг randomMap в join_room) -->
+        <label class="lobby-random-map" for="lobby-random-map">
+          <input id="lobby-random-map" type="checkbox" checked />
+          <span data-i18n="lobby.randomMap">Случайная карта</span>
+        </label>
+        <!-- Ступень I3: одиночная партия против бота p2 (комната создаётся и стартует сразу) -->
+        <button id="lobby-vs-ai" type="button" class="lobby-vs-ai">Играть против ИИ</button>
+        <button id="lobby-create" type="button">Создать комнату</button>
+        <div class="lobby-divider" role="separator"><span>или войти по коду</span></div>
+        <div class="lobby-join-row">
+          <label class="lobby-label lobby-sr-only" for="lobby-room-code">Код комнаты</label>
+          <input id="lobby-room-code" class="lobby-input" type="text" maxlength="24" placeholder="например cm-4821" autocomplete="off" spellcheck="false" />
+          <button id="lobby-join" type="button">Войти</button>
+        </div>
+      </div>
+      <div id="lobby-waiting" class="lobby-row" style="display:none">
+        <span class="lobby-invite-label">Код комнаты: <strong id="lobby-room-code-label">—</strong></span>
+        <input id="lobby-invite-link" class="lobby-input lobby-input--link" type="text" readonly value="" aria-label="Ссылка-приглашение" />
+        <button id="lobby-copy-invite" type="button">Скопировать ссылку-приглашение</button>
+      </div>
       <div id="lobby-hint" class="lobby-hint">Выберите цвет знамени и создайте комнату или войдите по коду.</div>
-      <!-- Ступень K1: компактная плашка статистики партий внизу лобби -->
-      <div id="lobby-stats" class="lobby-stats" aria-live="polite">Сыграно партий: 0 · Побед над ИИ: 0 · Активных комнат: 0</div>
-      <!-- Ступень N1: расширенная сводка статистики (лидер по цветам, средняя длина партии) -->
-      <div id="lobby-stats-extra" class="lobby-stats-extra" aria-live="polite"></div>
+      <div class="lobby-stats-panel">
+        <!-- Ступень K1: компактная плашка статистики партий внизу лобби -->
+        <div id="lobby-stats" class="lobby-stats" aria-live="polite">Сыграно партий: 0 · Побед над ИИ: 0 · Активных комнат: 0</div>
+        <!-- Ступень N1: расширенная сводка статистики (лидер по цветам, средняя длина партии) -->
+        <div id="lobby-stats-extra" class="lobby-stats-extra" aria-live="polite"></div>
+      </div>
       <!-- Ступень N2: список идущих партий — кнопка «Смотреть» входит наблюдателем -->
       <div id="lobby-rooms-wrap" class="lobby-rooms" hidden>
         <span class="lobby-label" data-i18n="lobby.liveRooms">Идущие партии</span>
