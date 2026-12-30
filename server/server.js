@@ -67,7 +67,34 @@ function recordGameOver(room) {
 }
 
 // Статика: /public
+// Тихий фильтр битых URI интернет-сканеров (/%E0%A4%A, /%zz, /%): express.static
+// работает с fallthrough и превращает ошибку 400 из send в обычную 404-страницу,
+// поэтому некорректный процентный путь отсекаем до статики — молча отвечаем 400.
+app.use((req, res, next) => {
+  try {
+    decodeURIComponent(req.path);
+  } catch (err) {
+    res.status(400).end();
+    return;
+  }
+  next();
+});
+
 app.use(express.static(path.join(__dirname, '..', 'public')));
+
+// Тихий фильтр битых HTTP-запросов интернет-сканеров: некорректный URI
+// (например, /%E0%A4%A или /%zz) и неподдерживаемая кодировка не должны печатать
+// стектрейс в консоль сервера — молча отвечаем 400. Остальные ошибки идут дальше.
+app.use((err, req, res, next) => {
+  const brokenUri =
+    err instanceof URIError ||
+    (err && (err.status === 400 || err.statusCode === 400 || err.code === 'ECHARSET'));
+  if (brokenUri) {
+    res.status(400).end();
+    return;
+  }
+  next(err);
+});
 
 // Блокировка на анимацию после state_update / battle_update.
 // Пока animationLock не null, action и battle_action отклоняются с animation_in_progress.

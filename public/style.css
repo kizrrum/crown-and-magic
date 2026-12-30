@@ -3453,8 +3453,10 @@ body.lobby-open #lobby,
 
 #lobby .lobby-stat-cards {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 5px;
+  /* Ступень T3 (визуал): компактная сетка 2 × 2 на всех ширинах — блок вдвое ниже,
+     а зазор 8px не даёт рамкам карточек «налезать» друг на друга. */
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
 }
 
 #lobby .lobby-stat-card {
@@ -3530,6 +3532,32 @@ body.lobby-open #lobby,
   color: #e8c877;
   /* «Синий · 4 из 7» не разрывается по словам — переносится только перед значением. */
   white-space: nowrap;
+}
+
+/* 9.1. Ступень T3 (визуал): правая колонка лобби на десктопе — 196px, карточки 2 × 2
+   получаются узкими, поэтому в них плотнее типографика: «13.8 ходов» и подпись
+   «Средняя длина» целиком влезают в карточку без обрезания. */
+@media (min-width: 600px) {
+  #lobby .lobby-stat-card {
+    gap: 4px;
+    padding: 4px 5px;
+  }
+
+  #lobby .lobby-stat-ico {
+    font-size: 9px;
+  }
+
+  #lobby .lobby-stat-value {
+    font-size: 11px;
+  }
+
+  #lobby .lobby-stat-label {
+    font-size: 6.5px;
+    letter-spacing: 0;
+    /* Карточка 86px: длинная подпись «Поражений от ИИ» влезает целиком,
+       а на платформе с более широким шрифтом переносится, а не обрезается. */
+    white-space: normal;
+  }
 }
 
 /* 10. Идущие партии: структурированные карточки (код плашкой, теги, щиты цветов, ход)
@@ -3761,11 +3789,7 @@ body.lobby-open #lobby,
     padding: 2px 6px 2px 8px;
   }
 
-  /* На мобильных статистика — компактная сетка 2 × 2. */
-  #lobby .lobby-stat-cards {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
+  /* Сетка 2 × 2 задана базовым правилом .lobby-stat-cards: на мобильных она та же. */
   #lobby .lobby-rooms-list {
     max-height: 132px;
   }
@@ -3800,13 +3824,10 @@ body.lobby-open #lobby,
     font-size: 11px;
   }
 
-  #lobby .lobby-stat-cards {
-    gap: 4px;
-  }
-
   #lobby .lobby-stat-label {
-    font-size: 7px;
-    /* T3 (доработка): без трекинга — «Средняя длина» целиком влезает в карточку 2×2 на 390px. */
+    font-size: 6.5px;
+    /* T3 (визуал): сетка 2 × 2 с зазором 8px сузила карточку на 390px — «Средняя длина»
+       влезает целиком только при 6.5px без трекинга. */
     letter-spacing: 0;
   }
 

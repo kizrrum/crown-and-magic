@@ -11,6 +11,7 @@ const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
+const http = require('node:http');
 const path = require('node:path');
 
 const PROJECT_ROOT = path.join(__dirname, '..');
@@ -87,6 +88,7 @@ function startServer(env = {}) {
         child,
         port: Number(match[1]),
         getLogs: () => stdout,
+        getErrors: () => stderr,
         stop: () =>
           new Promise((done) => {
             if (child.exitCode !== null) {
@@ -138,6 +140,26 @@ async function waitForHttp(port, timeoutMs = 5000) {
     await sleep(50);
   }
   throw new Error(`сервер не отвечает по ${url}: ${lastError && lastError.message}`);
+}
+
+// Сырой HTTP-запрос с путём «как есть»: fetch/undici нормализует URL, а интернет-сканеры
+// шлют битый URI (/%E0%A4%A, /%zz) буквально — только так воспроизводится ответ 400.
+function rawGet(port, rawPath) {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      { host: '127.0.0.1', port, path: rawPath, method: 'GET' },
+      (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+          body += chunk;
+        });
+        res.on('end', () => resolve({ status: res.statusCode, body, headers: res.headers }));
+      }
+    );
+    req.on('error', reject);
+    req.end();
+  });
 }
 
 // Минимальный клиент Socket.IO v4 поверх встроенного WebSocket (Engine.IO v4, transport=ws):
@@ -1067,6 +1089,35 @@ describe(
 
       a.close();
       b.close();
+    });
+
+    it('битый URI от сканеров: тихий 400 без стектрейса, статика и /health живы', async () => {
+      const broken = await rawGet(port, '/%E0%A4%A');
+      assert.equal(broken.status, 400, 'битый процентный URI → 400');
+      assert.equal(broken.body, '', 'тело ответа пустое');
+
+      const truncated = await rawGet(port, '/%');
+      assert.equal(truncated.status, 400, 'оборванный процентный URI → 400');
+
+      const nonsense = await rawGet(port, '/%zz/index.html');
+      assert.equal(nonsense.status, 400, 'недопустимая hex-пара → 400');
+
+      // Сервер жив: health-check и статика отвечают как обычно.
+      const health = await fetch(`http://127.0.0.1:${port}/health`);
+      assert.equal(health.status, 200);
+      assert.deepEqual(await health.json(), { status: 'ok' });
+      const index = await fetch(`http://127.0.0.1:${port}/`);
+      assert.equal(index.status, 200);
+
+      // Error-middleware после express.static гасит ошибку молча: стектрейса в логах нет.
+      await sleep(80);
+      const errors = server.getErrors();
+      assert.equal(/URIError/.test(errors), false, 'в stderr нет URIError');
+      assert.equal(
+        /at decode|at SendStream|at serveStatic/.test(errors),
+        false,
+        'в stderr нет стектрейса статики'
+      );
     });
 
   }

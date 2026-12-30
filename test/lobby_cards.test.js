@@ -312,3 +312,149 @@ describe('i18n: новые ключи RU/EN', () => {
   });
 });
 
+describe('style.css: компактная сетка статистики 2 × 2', () => {
+  it('базовое правило .lobby-stat-cards: две колонки и зазор 8px', () => {
+    const css = readPublic('style.css');
+    const start = css.indexOf('#lobby .lobby-stat-cards {');
+    assert.ok(start !== -1, 'правило #lobby .lobby-stat-cards на месте');
+    const rule = css.slice(start, css.indexOf('}', start));
+    assert.match(rule, /display:\s*grid;/);
+    assert.match(rule, /grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);/);
+    assert.match(rule, /gap:\s*8px;/);
+    assert.equal(
+      /grid-template-columns:\s*minmax\(0,\s*1fr\);/.test(rule),
+      false,
+      'вертикальной стопки в одну колонку больше нет'
+    );
+  });
+
+  it('единственное правило сетки: медиа-блоки не возвращают одну колонку и не сжимают зазор', () => {
+    const css = readPublic('style.css');
+    const rules = css.match(/#lobby \.lobby-stat-cards \{[^}]*\}/g) || [];
+    assert.equal(rules.length, 1, 'сетка 2 × 2 задаётся один раз — для всех ширин');
+    // Селектор встречается в CSS ровно один раз (в базовом правиле) — медиа-блоки
+    // больше не переопределяют ни колонки, ни зазор карточек статистики.
+    assert.equal((css.match(/#lobby \.lobby-stat-cards/g) || []).length, 1);
+  });
+
+  it('в узкой правой колонке (196px) карточки компактнее: медиа-блок после базовых правил', () => {
+    const css = readPublic('style.css');
+    const baseStart = css.indexOf('#lobby .lobby-stat-cards {');
+    const mediaStart = css.lastIndexOf('@media (min-width: 600px) {');
+    assert.ok(mediaStart > baseStart, 'медиа-блок идёт после базовых правил карточек');
+    const media = css.slice(mediaStart);
+    assert.match(media, /#lobby \.lobby-stat-card \{[^}]*gap:\s*4px;/);
+    assert.match(media, /#lobby \.lobby-stat-value \{[^}]*font-size:\s*11px;/);
+    assert.match(media, /#lobby \.lobby-stat-label \{[^}]*font-size:\s*6\.5px;[^}]*letter-spacing:\s*0;/);
+  });
+});
+
+// Динамическая проверка «честных цифр»: браузерный client.js не экспортирует функции,
+// поэтому нужные чистые функции вырезаются из исходника и исполняются в песочнице
+// с заглушкой DOM (setLobbyTextById складывает тексты в объект).
+function extractClientFunction(source, name) {
+  const start = source.indexOf(`function ${name}(`);
+  assert.ok(start !== -1, `client.js: функция ${name} на месте`);
+  const end = source.indexOf('\n}', start);
+  assert.ok(end !== -1, `client.js: найден конец функции ${name}`);
+  return source.slice(start, end + 2);
+}
+
+function statCardsRenderer() {
+  const client = readPublic('client.js');
+  const body = [
+    'const COLOR_LABELS = {};',
+    'let lobbyStats = {};',
+    'const shown = {};',
+    'function setLobbyTextById(id, text) { shown[id] = text; }',
+    extractClientFunction(client, 'statsCount'),
+    extractClientFunction(client, 'statsLeaderColor'),
+    extractClientFunction(client, 'statsColorWins'),
+    extractClientFunction(client, 'statsAvgTurns'),
+    extractClientFunction(client, 'lobbyProfileLevel'),
+    extractClientFunction(client, 'colorLabel'),
+    extractClientFunction(client, 'renderLobbyStatCards'),
+    'return { shown, setStats: (value) => { lobbyStats = value; }, renderLobbyStatCards };',
+  ].join('\n');
+
+  const factory = new Function(
+    'LOBBY_STAT_IDS',
+    'LOBBY_PROFILE_LEVEL_WINS',
+    'STATS_COLOR_ORDER',
+    't',
+    'hasKey',
+    'getLanguage',
+    body
+  );
+
+  return factory(
+    {
+      played: 'lobby-stat-played',
+      aiWins: 'lobby-stat-ai-wins',
+      aiLosses: 'lobby-stat-ai-losses',
+      avg: 'lobby-stat-avg',
+      leader: 'lobby-leader-value',
+      level: 'lobby-profile-level',
+      roomsCount: 'lobby-rooms-count',
+    },
+    3,
+    ['blue', 'red', 'green', 'gold'],
+    (key, params) => i18n.t(key, params, 'ru'),
+    (lang, key) => i18n.hasKey(lang, key),
+    () => 'ru'
+  );
+}
+
+describe('client.js: честные цифры карточек статистики (динамически)', () => {
+  it('«Поражений от ИИ» берёт aiBotWins из payload, а не 0', () => {
+    const api = statCardsRenderer();
+    api.setStats({
+      totalFinished: 3,
+      pvpFinished: 0,
+      aiHumanWins: 1,
+      aiBotWins: 2,
+      winsByColor: { blue: 2, red: 1, green: 0, gold: 0 },
+      avgTurns: 13.8,
+    });
+    api.renderLobbyStatCards();
+
+    assert.equal(api.shown['lobby-stat-played'], '3');
+    assert.equal(api.shown['lobby-stat-ai-wins'], '1');
+    assert.equal(api.shown['lobby-stat-ai-losses'], '2', 'реальное aiBotWins, а не 0');
+    // Сходимость: Сыграно = Побед над ИИ + Поражений от ИИ (PvP = 0).
+    assert.equal(
+      Number(api.shown['lobby-stat-played']),
+      Number(api.shown['lobby-stat-ai-wins']) + Number(api.shown['lobby-stat-ai-losses'])
+    );
+  });
+
+  it('средняя длина — с единицей измерения, лидер — с долей побед', () => {
+    const api = statCardsRenderer();
+    api.setStats({
+      totalFinished: 8,
+      pvpFinished: 0,
+      aiHumanWins: 4,
+      aiBotWins: 4,
+      winsByColor: { blue: 4, red: 3, green: 0, gold: 0 },
+      avgTurns: 13.8,
+    });
+    api.renderLobbyStatCards();
+
+    assert.equal(api.shown['lobby-stat-avg'], '13.8 ходов');
+    assert.equal(api.shown['lobby-leader-value'], 'Синий · 4 из 7');
+    assert.equal(api.shown['lobby-profile-level'], 'Уровень 2');
+  });
+
+  it('без завершённых партий — прочерки и нули', () => {
+    const api = statCardsRenderer();
+    api.setStats({ totalFinished: 0, aiHumanWins: 0, aiBotWins: 0, winsByColor: {} });
+    api.renderLobbyStatCards();
+
+    assert.equal(api.shown['lobby-stat-played'], '0');
+    assert.equal(api.shown['lobby-stat-ai-losses'], '0');
+    assert.equal(api.shown['lobby-stat-avg'], '—');
+    assert.equal(api.shown['lobby-leader-value'], '—');
+  });
+});
+
+
